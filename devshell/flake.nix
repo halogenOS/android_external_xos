@@ -47,6 +47,7 @@
       buildToolsOverlay = final: prev: {
         siso = final.callPackage ./siso { src = siso-src; };
         kati = final.callPackage ./kati { src = kati-src; };
+        fetch-device = final.callPackage ./fetch-device { };
       };
 
       mkPkgs =
@@ -76,6 +77,7 @@
                 dtc
                 elfutils
                 elfutils.dev
+                fetch-device
                 flex
                 fontconfig
                 freetype
@@ -213,7 +215,7 @@
               ];
             }
           );
-          inherit (pkgs) siso kati;
+          inherit (pkgs) siso kati fetch-device;
           execShell = fhs "exec-aosp-env" pkgs { } [ ];
           aautoShell =
             let
