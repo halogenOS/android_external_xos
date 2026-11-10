@@ -68,6 +68,7 @@ if [[ " $* " == *" otapackage "* ]] && [ -z "$stub_no_ota" ]; then
 fi
 exit 0'
 stub mmma 'echo "mmma $*" >> "$calls"'
+stub fetch-device 'echo "fetch-device $*" >> "$calls"'
 
 # Stubs of shell functions
 function lunch() {
@@ -75,9 +76,6 @@ function lunch() {
     export TARGET_PRODUCT="$1"
     export TARGET_BUILD_TYPE=release
     export OUT="$tmp/out/$1"
-}
-function breakfast() {
-    echo "breakfast $*" >> "$calls"
 }
 function get_build_var() {
     [ "$1" = SIGNED_PRODUCT_OUT ] && echo "$tmp/sealed/${OUT#"$tmp/out/"}"

@@ -124,9 +124,7 @@ function build() {
                 if [ -n "$module" ]; then
                     echo "You have decided to build $module"
                 fi
-		device=${target#*_}
-		device=${device%%-*}
-                eval "lunch ${target//-/ }" || (breakfast $device && eval "lunch ${target//-/ }") || return 1
+                lunch_or_fetch_device "$target" || return 1
                 # A named module or directory gets the regular build only. A
                 # product build is the regular build before signing, then the
                 # signing run of the final goals, and a full device build gives
@@ -183,6 +181,16 @@ function build() {
         esac
     fi
     return 0
+}
+
+# Runs lunch for the target in this shell. When lunch does not know the device,
+# fetch-device adds its tree and dependencies, and lunch runs again.
+function lunch_or_fetch_device() {
+    local target="$1" device
+    device=${target#*_}
+    device=${device%%-*}
+    eval "lunch ${target//-/ }" && return
+    fetch-device "$device" && eval "lunch ${target//-/ }"
 }
 
 # Fails unless KEYS_DIR is unset or contains every key that generateMissingKeys
@@ -301,10 +309,7 @@ function emu() {
         return 1
     fi
 
-    # Lunch dance (same as build full)
-    local device=${target#*_}
-    device=${device%%-*}
-    eval "lunch ${target//-/ }" || (breakfast $device && eval "lunch ${target//-/ }") || return 1
+    lunch_or_fetch_device "$target" || return 1
 
     echob "Building (including images for emulator)..."
     build_and_sign m || return $?
