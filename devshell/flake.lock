@@ -3,10 +3,10 @@
     "kati-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1794058319,
-        "narHash": "sha256-uTUXtS3ZvyOlpXzep51LMTiptpo9NRueDYDEQsKGAoM=",
+        "lastModified": 1794364779,
+        "narHash": "sha256-Rzg3oauxZaBF/SdlXR84D4kMVz67SbAEw5IkurZNkTw=",
         "ref": "XOS-17.0",
-        "rev": "1265c82b91fc1ea48d5a9bc17b3ef449a0699b0c",
+        "rev": "c7a55eafb5174594c8f52319751192c9fa95b343",
         "shallow": true,
         "type": "git",
         "url": "https://git.halogenos.org/halogenOS/android_build_kati"
