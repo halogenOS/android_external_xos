@@ -662,19 +662,9 @@ class GitOperations:
 
     @staticmethod
     def get_remote_branches(repo_path: Path, remote_name: str) -> List[str]:
-        try:
-            repo = git.Repo(repo_path)
-            remote = repo.remote(remote_name)
-
-            branches = []
-            for ref in remote.refs:
-                if ref.remote_head != 'HEAD':
-                    branches.append(ref.remote_head)
-
-            return branches
-        except Exception as e:
-            print(f"Error getting branches from {remote_name}: {e}")
-            return []
+        # Remote.refs of GitPython matches a prefix without the trailing slash, so it would also list the branches of
+        # "xosgh" for "xos".
+        return list(GitOperations.get_remote_branch_shas(repo_path, remote_name))
 
     @staticmethod
     def get_tags_matching(repo_path: Path, pattern: str) -> List[str]:
