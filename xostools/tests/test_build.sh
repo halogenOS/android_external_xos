@@ -69,6 +69,21 @@ fi
 exit 0'
 stub mmma 'echo "mmma $*" >> "$calls"'
 stub fetch-device 'echo "fetch-device $*" >> "$calls"'
+# generate_missing_keys.sh copies make_key from the source tree and runs
+# openssl. The stubs create the files that the real programs create and leave
+# them empty, because the key check reads the names of the key files only.
+stub make_key 'touch "$1.pk8" "$1.x509.pem"'
+mkdir -p "$tmp/top/development/tools"
+ln -s "$tmp/bin/make_key" "$tmp/top/development/tools/make_key"
+stub openssl '
+while [ $# -gt 1 ]; do
+    [ "$1" = -out ] && touch "$2"
+    shift
+done
+exit 0'
+# Every key file, made once by the script that generates the keys
+(cd "$tmp/top" && KEYS_DIR="$tmp/complete_keys" KEYS_SUBJECT=/CN=test \
+    bash "$repo/xostools/scripts/generate_missing_keys.sh") > /dev/null || exit 1
 
 # Stubs of shell functions
 function lunch() {
@@ -88,6 +103,10 @@ function reset_case() {
     stub_no_ota=""
     stub_no_build_prop=""
     stub_failing_signing=""
+}
+
+function make_complete_keys() {
+    cp -r "$tmp/complete_keys" "$tmp/keys"
 }
 
 function called() {
@@ -150,8 +169,7 @@ check "test key build prints the package path" \
 
 # Device build with the release keys
 reset_case
-mkdir -p "$tmp/keys"
-: > "$tmp/keys/releasekey.pk8"
+make_complete_keys
 KEYS_DIR="$tmp/keys" build full aosp_dev-cp2a-userdebug noclean > /dev/null 2>&1
 check "signed build succeeds" [ $? -eq 0 ]
 check "signed build asks for files and the steps of otapackage, then for the signing run of otapackage with the keys" \
@@ -162,11 +180,11 @@ check "signed build names the signed package after the custom version" \
 check "signed checksum names the bare file" \
     [ "$(cat "$signed/$version.zip.sha256sum")" = "$signed_sum  $version.zip" ]
 
-# KEYS_DIR that is not an absolute path, or holds no release keys
+# KEYS_DIR that is not an absolute path, or holds no key files
 for keys in keys "$tmp/keys"; do
     reset_case
     mkdir -p "$tmp/keys"
-    [ "$keys" = keys ] && error="KEYS_DIR needs an absolute path" || error="No release keys found"
+    [ "$keys" = keys ] && error="KEYS_DIR needs an absolute path" || error="does not contain the key file releasekey.pk8"
     output=$(KEYS_DIR="$keys" build full aosp_dev-cp2a-userdebug noclean 2>&1)
     check "KEYS_DIR '$keys' fails the build" [ $? -ne 0 ]
     check "KEYS_DIR '$keys' is reported" contains "$output" "$error"
@@ -253,8 +271,7 @@ done
 # SDK phone builds
 for keys in "" "$tmp/keys"; do
     reset_case
-    mkdir -p "$tmp/keys"
-    : > "$tmp/keys/releasekey.pk8"
+    make_complete_keys
     out="$tmp/sealed/sdk_phone64_x86_64"
     output=$(KEYS_DIR="$keys" build full sdk_phone64_x86_64-cp2a-userdebug noclean 2>&1)
     check "SDK phone build succeeds (KEYS_DIR '$keys')" [ $? -eq 0 ]
