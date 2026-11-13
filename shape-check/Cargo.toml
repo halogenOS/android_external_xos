@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: The halogenOS Project
+# SPDX-License-Identifier: Apache-2.0
+[workspace]
+members = ["."]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+aidl-parser = "=0.12.3"
+quick-xml = "=0.42.0"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_results = "deny"
+warnings = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+let_underscore_must_use = "deny"
+
+[package]
+name = "shape-check"
+description = "Fails on code shapes that were rejected before, in the lines added to our repositories"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aidl-parser.workspace = true
+quick-xml.workspace = true
+
+[lints]
+workspace = true
