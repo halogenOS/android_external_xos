@@ -1,16 +1,18 @@
 # SPDX-FileCopyrightText: The halogenOS Project
 # SPDX-License-Identifier: Apache-2.0
+# A Rust tool of external/xos, built from the crate in the directory called `name`.
 {
   lib,
   rustPlatform,
   clippy,
+  name,
 }:
 
 let
-  root = ../../fetch-device;
+  root = ../. + "/${name}";
 in
 rustPlatform.buildRustPackage {
-  pname = "fetch-device";
+  pname = name;
   version = (lib.importTOML (root + "/Cargo.toml")).workspace.package.version;
 
   src = lib.fileset.toSource {
@@ -30,5 +32,5 @@ rustPlatform.buildRustPackage {
     cargo clippy --offline --all-targets -- -D warnings
   '';
 
-  meta.mainProgram = "fetch-device";
+  meta.mainProgram = name;
 }

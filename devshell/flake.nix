@@ -47,7 +47,8 @@
       buildToolsOverlay = final: prev: {
         siso = final.callPackage ./siso { src = siso-src; };
         kati = final.callPackage ./kati { src = kati-src; };
-        fetch-device = final.callPackage ./fetch-device { };
+        fetch-device = final.callPackage ./rust-tool.nix { name = "fetch-device"; };
+        shape-check = final.callPackage ./rust-tool.nix { name = "shape-check"; };
       };
 
       mkPkgs =
@@ -215,7 +216,12 @@
               ];
             }
           );
-          inherit (pkgs) siso kati fetch-device;
+          inherit (pkgs)
+            siso
+            kati
+            fetch-device
+            shape-check
+            ;
           execShell = fhs "exec-aosp-env" pkgs { } [ ];
           aautoShell =
             let
