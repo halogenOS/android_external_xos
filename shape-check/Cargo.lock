@@ -14,7 +14,7 @@ dependencies = [
 [[package]]
 name = "aidl-parser"
 version = "0.12.3"
-source = "git+https://git.halogenos.org/halogenOS/android_external_aidl-parser-rs?rev=a1e6033ee93e64e9614f97f2d945455c6357f5d8#a1e6033ee93e64e9614f97f2d945455c6357f5d8"
+source = "git+https://git.halogenos.org/halogenOS/android_external_aidl-parser-rs?rev=89a444a65fc1f65ce3126efa10915682adc800cf#89a444a65fc1f65ce3126efa10915682adc800cf"
 dependencies = [
  "anyhow",
  "lalrpop",

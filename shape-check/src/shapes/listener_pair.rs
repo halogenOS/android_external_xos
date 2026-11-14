@@ -6,7 +6,8 @@
 
 use std::path::{Component, Path};
 
-use aidl_parser::ast::{Interface, InterfaceElement, Method, Range};
+use aidl_parser::ast::{Interface, InterfaceElement, Item, Method, Range};
+use aidl_parser::traverse::walk_items;
 
 use crate::aidl;
 use crate::error::NotParsed;
@@ -60,16 +61,19 @@ fn reads(path: &Path) -> bool {
 
 fn find(text: &str) -> Result<Vec<Hit>, NotParsed> {
     let aidl = aidl::parse(text)?;
-    Ok(aidl
-        .item
-        .as_interface()
-        .map(find_in_interface)
-        .unwrap_or_default())
+    let mut hits = Vec::new();
+    walk_items(&aidl, |item, enclosing| {
+        if let Some(interface) = item.as_interface() {
+            hits.extend(find_in_interface(interface, enclosing));
+        }
+    });
+    Ok(hits)
 }
 
-fn find_in_interface(interface: &Interface) -> Vec<Hit> {
+/// The hits in `interface`, which is nested in the `enclosing` items, outermost first.
+fn find_in_interface(interface: &Interface, enclosing: &[&Item]) -> Vec<Hit> {
     let name_without_prefix = interface.name.strip_prefix('I');
-    let subject = name_without_prefix.unwrap_or(&interface.name);
+    let subject = subject_of(interface);
     let methods: Vec<&Method> = interface
         .elements
         .iter()
@@ -88,18 +92,48 @@ fn find_in_interface(interface: &Interface) -> Vec<Hit> {
             fits: fitting_collect_declaration(&format!("{subject}{listened}")),
         })
     });
+    // A listener named only by its kind, such as `ICallback` nested in `IFoo`, listens to the
+    // interface that encloses it.
+    let enclosing_subject = enclosing
+        .iter()
+        .rev()
+        .find_map(|item| item.as_interface())
+        .map(subject_of);
     let listener_interface = name_without_prefix
         .and_then(strip_listener_kind)
         .map(|listened| Hit {
             declaration: Declaration {
                 kind: DeclarationKind::Interface,
-                name: interface.name.clone(),
+                name: qualified_name(&interface.name, enclosing),
                 line: line_of(&interface.symbol_range),
             },
             other_declarations: Vec::new(),
-            fits: fitting_collect_declaration(listened),
+            fits: fitting_collect_declaration(
+                Some(listened)
+                    .filter(|listened| !listened.is_empty())
+                    .or(enclosing_subject)
+                    .unwrap_or(listened),
+            ),
         });
     pairs.chain(listener_interface).collect()
+}
+
+/// The interface name without its `I` prefix, such as `Foo` in `IFoo`.
+fn subject_of(interface: &Interface) -> &str {
+    interface
+        .name
+        .strip_prefix('I')
+        .unwrap_or(&interface.name)
+}
+
+/// `name` behind the names of the `enclosing` items, such as `IFoo.ICallback`.
+fn qualified_name(name: &str, enclosing: &[&Item]) -> String {
+    enclosing
+        .iter()
+        .map(|item| item.get_name())
+        .chain([name])
+        .collect::<Vec<_>>()
+        .join(".")
 }
 
 /// The part of a listener name in front of its kind, such as `State` in `StateListener`.

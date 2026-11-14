@@ -9,7 +9,7 @@ edition = "2024"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-aidl-parser = { git = "https://git.halogenos.org/halogenOS/android_external_aidl-parser-rs", rev = "a1e6033ee93e64e9614f97f2d945455c6357f5d8" }
+aidl-parser = { git = "https://git.halogenos.org/halogenOS/android_external_aidl-parser-rs", rev = "89a444a65fc1f65ce3126efa10915682adc800cf" }
 quick-xml = "=0.42.0"
 
 [workspace.lints.rust]

@@ -9,9 +9,9 @@ use aidl_parser::{ParseFileResult, Parser};
 
 use crate::error::{NotParsed, SyntaxProblem};
 
-/// Message starts of the diagnostics with which aidl-parser 0.12.3 skips an element it could not
-/// read (`Diagnostic::from_error_recovery` in its `src/aidl.lalrpop`, lines 74, 106, 137 and
-/// 167). The skipped element is missing from the syntax tree. The other diagnostics come from
+/// Message starts of the diagnostics with which aidl-parser skips an element it could not read
+/// (`Diagnostic::from_error_recovery` in its `src/aidl.lalrpop`). The skipped element is missing
+/// from the syntax tree. The other diagnostics come from
 /// resolving imports and types across files, and every file parsed alone has them.
 const SKIPPED_ELEMENT_MESSAGES: [&str; 4] = [
     "Invalid item",
