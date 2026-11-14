@@ -44,10 +44,10 @@
     "siso-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1794262413,
-        "narHash": "sha256-DWneE/ruKJ4uI0VJ/U81QUMoHbUY67AzpekYVfHUra4=",
+        "lastModified": 1794670326,
+        "narHash": "sha256-ddrquN/El1oCWlFLaWvb7W5LCHw4LXKXbo3dzjsfElE=",
         "ref": "XOS-17.0",
-        "rev": "4fc6a5f2c236b1dd2572deff5639da07230e4f06",
+        "rev": "b68d24ece9b3a42d169218d451b0e37457693485",
         "shallow": true,
         "type": "git",
         "url": "https://git.halogenos.org/halogenOS/android_build_siso"
