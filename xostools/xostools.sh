@@ -111,8 +111,8 @@ function build() {
         # Handle the first argument
         case "$buildarg" in
 
-            full | module | mm)
-                if [ "$buildarg" != "full" ] && [ -z "$module" ]; then
+            full | dist | module | mm)
+                if [[ "$buildarg" != "full" && "$buildarg" != "dist" && -z "$module" ]]; then
                     if [ "$buildarg" = "mm" ]; then
                         echo "No directory named. \"build full\" makes the package." >&2
                     else
@@ -128,12 +128,17 @@ function build() {
                 # A named module or directory gets the regular build only. A
                 # product build is the regular build before signing, then the
                 # signing run of the final goals, and a full device build gives
-                # the signed OTA package its release name.
+                # the signed OTA package its release name. A dist build signs
+                # the dist package in the same signing run.
                 local command=m goals=() finish=print_signed_output
                 [ "$buildarg" = "mm" ] && command=mmma
                 if [[ -z "$module" && "$target" != *"sdk_phone"* ]]; then
                     goals=(otapackage)
+                    [ "$buildarg" = "dist" ] && goals+=(distpackage)
                     finish=name_ota_package
+                elif [ "$buildarg" = "dist" ]; then
+                    echo "\"build dist\" needs a device product." >&2
+                    return 1
                 fi
                 [ -n "$module" ] || check_keys_dir || return $?
                 # Clean if desired

@@ -29,6 +29,10 @@ Targets:
                 <custom version>.zip, with a sha256sum file beside it.
                 SDK phone (emulator) targets sign the default goal and
                 make no package.
+    dist        The same as full, with distpackage in the signing run:
+                the dist package, from which the installer page builds
+                the images that contain unfree files, in the folder
+                named after the release in the product directory.
     sign        Only the signing run of otapackage (requires lunch)
     module      Build only the named module, without a signing run.
                 Needs a module name and makes no package.
