@@ -14,8 +14,7 @@ dependencies = [
 [[package]]
 name = "aidl-parser"
 version = "0.12.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "80f61bc24e51623b85bfcce290773d1c2152956170ff7cb4cf9294df5d1ed7c6"
+source = "git+https://git.halogenos.org/halogenOS/android_external_aidl-parser-rs?rev=a1e6033ee93e64e9614f97f2d945455c6357f5d8#a1e6033ee93e64e9614f97f2d945455c6357f5d8"
 dependencies = [
  "anyhow",
  "lalrpop",

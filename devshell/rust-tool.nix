@@ -24,7 +24,11 @@ rustPlatform.buildRustPackage {
     ];
   };
 
-  cargoLock.lockFile = root + "/Cargo.lock";
+  cargoLock = {
+    lockFile = root + "/Cargo.lock";
+    # A git dependency is locked to its commit in Cargo.lock, which is enough to fetch it.
+    allowBuiltinFetchGit = true;
+  };
 
   # The lints of the workspace deny every clippy warning, so the build fails on one.
   nativeCheckInputs = [ clippy ];
