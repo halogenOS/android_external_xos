@@ -9,6 +9,7 @@
 mod device;
 mod error;
 mod manifest;
+mod public_sources;
 mod repo;
 mod server;
 mod walk;
@@ -32,7 +33,8 @@ const SERVER_PROJECT_PATH: &str = "external/xos";
 
 const USAGE: &str = "Usage: fetch-device [--dry-run] <device>\n\n\
 Finds the device tree of <device> on the server, adds it and every repository listed in the\n\
-aosp.dependencies files to .repo/local_manifests/roomservice.xml and syncs them.\n\
+aosp.dependencies files to .repo/local_manifests/roomservice.xml and syncs them. Then\n\
+fetch-public-sources places the prebuilt files of the public sources that they declare.\n\
 --dry-run prints what would be added and changes nothing.";
 
 struct FetchRequest {
@@ -153,7 +155,9 @@ fn fetch_device(request: &FetchRequest) -> Result<(), FetchError> {
                 "{} and every repository it depends on are in the tree.",
                 request.device
             );
-            return Ok(());
+            let paths = round.present.into_iter().map(|project| project.path);
+            return public_sources::place(&top, paths)
+                .map_err(|error| FetchError::from(error).after_additions(&added));
         }
         if request.dry_run {
             print_dry_run(&round, &to_sync);

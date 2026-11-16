@@ -48,6 +48,10 @@
         siso = final.callPackage ./siso { src = siso-src; };
         kati = final.callPackage ./kati { src = kati-src; };
         fetch-device = final.callPackage ./rust-tool.nix { name = "fetch-device"; };
+        fetch-public-sources = final.callPackage ./rust-tool.nix {
+          name = "fetch-public-sources";
+          pathDependencies = [ "byte-delta" ];
+        };
         shape-check = final.callPackage ./rust-tool.nix { name = "shape-check"; };
       };
 
@@ -78,7 +82,10 @@
                 dtc
                 elfutils
                 elfutils.dev
+                erofs-utils
+                e2fsprogs
                 fetch-device
+                fetch-public-sources
                 flex
                 fontconfig
                 freetype
@@ -115,6 +122,7 @@
                 unzip
                 util-linux
                 xmlstarlet
+                _7zz
                 zip
                 zlib
                 zsh
@@ -220,6 +228,7 @@
             siso
             kati
             fetch-device
+            fetch-public-sources
             shape-check
             ;
           execShell = fhs "exec-aosp-env" pkgs { } [ ];

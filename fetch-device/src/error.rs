@@ -11,6 +11,7 @@ use crate::SERVER_PROJECT_PATH;
 use crate::manifest::{
     LOCAL_MANIFEST_DIRECTORY, LOCAL_MANIFEST_NAME, LocalManifestError, ManifestError,
 };
+use crate::public_sources::PublicSourcesError;
 use crate::repo::RepoError;
 use crate::server::{Access, ServerError, ServerSetupError, TOKEN_VARIABLE};
 use crate::walk::{DEPENDENCY_FILE, Project, ProjectConflict, TreePath};
@@ -20,6 +21,7 @@ use crate::walk::{DEPENDENCY_FILE, Project, ProjectConflict, TreePath};
 pub enum FetchError {
     TopNotSet,
     Repo(RepoError),
+    PublicSources(PublicSourcesError),
     Manifest(ManifestError),
     ServerProjectMissing,
     ServerSetup(ServerSetupError),
@@ -104,6 +106,7 @@ impl fmt::Display for FetchError {
                 "TOP is not set. Run fetch-device from a shell that has sourced build/envsetup.sh."
             ),
             Self::Repo(error) => error.fmt(formatter),
+            Self::PublicSources(error) => error.fmt(formatter),
             Self::Manifest(error) => error.fmt(formatter),
             Self::ServerProjectMissing => write!(
                 formatter,
@@ -238,6 +241,7 @@ impl std::error::Error for FetchError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Repo(error) => Some(error),
+            Self::PublicSources(error) => Some(error),
             Self::Manifest(error) => Some(error),
             Self::ServerSetup(error) => Some(error),
             Self::Server(error) => Some(error),
@@ -272,6 +276,12 @@ impl std::error::Error for DependencyError {
 impl From<RepoError> for FetchError {
     fn from(error: RepoError) -> Self {
         Self::Repo(error)
+    }
+}
+
+impl From<PublicSourcesError> for FetchError {
+    fn from(error: PublicSourcesError) -> Self {
+        Self::PublicSources(error)
     }
 }
 
