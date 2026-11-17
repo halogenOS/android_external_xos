@@ -34,6 +34,9 @@ mod pattern;
 mod soname;
 
 pub use error::ElfError;
+pub use pattern::{BinaryRegexReplace, UnsupportedRegex};
+
+use std::iter;
 
 use file::ElfFile;
 
@@ -81,8 +84,18 @@ pub fn soname(elf: &[u8]) -> Result<Option<String>, ElfError> {
 /// pattern.
 pub fn replace_needed(elf: &[u8], from: &str, to: &str) -> Result<Vec<u8>, ElfError> {
     // extract-utils compares the lengths of the names in characters.
-    if from.chars().count() >= to.chars().count() {
-        return pattern::replace_by_pattern(elf, from, to);
+    let from_len = from.chars().count();
+    if let Some(padding) = from_len.checked_sub(to.chars().count()) {
+        let padded: String = to.chars().chain(iter::repeat_n('\0', padding)).collect();
+        return BinaryRegexReplace::new(from, &padded)
+            .map(|replace| replace.replace_all(elf))
+            .map_err(|unsupported| ElfError::UnsupportedName {
+                name: match unsupported {
+                    UnsupportedRegex::Pattern(_) => from,
+                    UnsupportedRegex::Replacement(_) => to,
+                }
+                .to_owned(),
+            });
     }
     let mut file = ElfFile::open(elf.to_vec())?;
     file.replace_needed(from.as_bytes(), to.as_bytes())?;
