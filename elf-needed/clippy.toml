@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# `..` keeps the default names. The other names say nothing about what a
+# binding contains.
+disallowed-names = ["..", "util", "utils", "misc", "helper", "helpers"]

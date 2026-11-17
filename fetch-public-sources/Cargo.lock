@@ -126,6 +126,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "elf-needed"
+version = "1.0.0"
+
+[[package]]
 name = "encode_unicode"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -137,6 +141,7 @@ version = "1.0.0"
 dependencies = [
  "android_bp",
  "byte-delta",
+ "elf-needed",
  "image-archive",
  "indicatif",
  "serde_json",

@@ -18,6 +18,7 @@ use byte_delta::DeltaPieces;
 use crate::cache::Cache;
 use crate::declarations::{Declarations, DefaultSource, SourceLocation};
 use crate::error::FetchError;
+use crate::fixups::make_fixups;
 use crate::git::{EntryMode, GitCommit, TreeEntry, tracked_files};
 use crate::progress::{FileCount, Step};
 use crate::public_copies::fetch_public_copies;
@@ -45,8 +46,8 @@ impl TrackedFiles {
     }
 }
 
-/// Place the public copy of every declared file that the tree does not track, with our edit of
-/// it applied where the declaration names a delta file.
+/// Place the public copy of every declared file that the tree does not track, with the fixups that
+/// its declaration lists made on it and our edit applied where the declaration names a delta file.
 pub(crate) fn place_declared_files(
     cache: &Cache,
     declarations: &Declarations,
@@ -64,14 +65,15 @@ pub(crate) fn place_declared_files(
     let mut written = 0;
     for (file, copy) in copies {
         placing.show_detail(file.tree.display().to_string());
+        let fixed = make_fixups(file, copy)?;
         let bytes = match &file.delta {
             Some(delta) => read_delta(delta)?
-                .apply(&copy)
+                .apply(&fixed)
                 .map_err(|fault| FetchError::Delta {
                     delta: delta.clone(),
                     fault,
                 })?,
-            None => copy,
+            None => fixed,
         };
         if write_file(&file.tree, &bytes, EntryMode::File)? {
             written += 1;
@@ -86,7 +88,7 @@ pub(crate) fn place_declared_files(
 }
 
 /// Write the delta file of every declared file with one: our edit that makes the file in the
-/// tree from its public copy.
+/// tree from its public copy with the declared fixups made on it.
 pub(crate) fn write_deltas(cache: &Cache, declarations: &Declarations) -> Result<(), FetchError> {
     let edited = declarations
         .files
@@ -103,7 +105,7 @@ pub(crate) fn write_deltas(cache: &Cache, declarations: &Declarations) -> Result
             path: file.tree.clone(),
             source,
         })?;
-        let json = DeltaPieces::between(&copy, &ours)
+        let json = DeltaPieces::between(&make_fixups(file, copy)?, &ours)
             .and_then(|pieces| pieces.to_json())
             .map_err(|source| FetchError::DeltaFile {
                 delta: delta.clone(),

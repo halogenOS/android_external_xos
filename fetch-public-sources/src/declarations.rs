@@ -6,7 +6,8 @@
 //! of a package, `public_source_file` modules and the `public_source` property of a prebuilt
 //! module. A delta file can be the one file of a `filegroup` of another namespace, named
 //! `//<namespace>:<name>`, so the vendor files of a device can keep the deltas of our edits in its
-//! device tree.
+//! device tree. A declaration lists the fixups that extract-utils makes on a file in `fixups`, in
+//! order, each one of `replace_needed: [from, to]`, `add_needed: library` and `set_soname: soname`.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashMap};
@@ -19,6 +20,7 @@ use android_bp::{BluePrint, Module, Value};
 
 use crate::digest::Sha256Digest;
 use crate::error::{DeclarationError, DeclarationFault, PropertyFault};
+use crate::fixups::Fixup;
 
 const BLUEPRINT_FILE: &str = "Android.bp";
 
@@ -135,7 +137,10 @@ pub(crate) struct DeclaredFile {
     pub(crate) path: String,
     pub(crate) sha256: Option<Sha256Digest>,
     pub(crate) size: Option<u64>,
-    /// The delta file of our edit, which makes the file in the tree from the public copy.
+    /// The fixups of extract-utils, made in order on the public copy before the delta.
+    pub(crate) fixups: Vec<Fixup>,
+    /// The delta file of our edit, which makes the file in the tree from the public copy with its
+    /// fixups made.
     pub(crate) delta: Option<PathBuf>,
 }
 
@@ -498,8 +503,51 @@ impl<'a> Properties<'a> {
             path: self.required_string("path")?.to_owned(),
             sha256: self.sha256("sha256")?,
             size: self.size("size")?,
+            fixups: self.fixups()?,
             delta: None,
         })
+    }
+
+    /// The fixups that the `fixups` property lists, in order.
+    fn fixups(self) -> Result<Vec<Fixup>, DeclarationFault> {
+        let name = "fixups";
+        let not_fixups = || property_fault(name, PropertyFault::NotFixups);
+        match self.value(name) {
+            None => Ok(Vec::new()),
+            Some(Value::Array(fixups)) => fixups
+                .iter()
+                .map(|fixup| match fixup {
+                    Value::Map(map) => Properties(map).fixup().ok_or_else(not_fixups),
+                    _ => Err(not_fixups()),
+                })
+                .collect(),
+            Some(_) => Err(not_fixups()),
+        }
+    }
+
+    /// The fixup that these properties are, `None` where they are not exactly one of
+    /// `replace_needed: [from, to]`, `add_needed: library` and `set_soname: soname`.
+    fn fixup(self) -> Option<Fixup> {
+        let mut properties = self.0.iter();
+        let (Some((edit, value)), None) = (properties.next(), properties.next()) else {
+            return None;
+        };
+        match (edit.as_str(), value) {
+            ("replace_needed", Value::Array(names)) => match names.as_slice() {
+                [Value::String(from), Value::String(to)] => Some(Fixup::ReplaceNeeded {
+                    from: from.clone(),
+                    to: to.clone(),
+                }),
+                _ => None,
+            },
+            ("add_needed", Value::String(library)) => Some(Fixup::AddNeeded {
+                library: library.clone(),
+            }),
+            ("set_soname", Value::String(soname)) => Some(Fixup::SetSoname {
+                soname: soname.clone(),
+            }),
+            _ => None,
+        }
     }
 
     /// The one prebuilt file that the properties name.

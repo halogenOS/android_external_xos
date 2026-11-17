@@ -52,6 +52,7 @@
           name = "fetch-public-sources";
           pathDependencies = [
             "byte-delta"
+            "elf-needed"
             "image-archive"
           ];
         };

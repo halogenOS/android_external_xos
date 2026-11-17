@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::process::ExitStatus;
 
 use byte_delta::DeltaFault;
+use elf_needed::ElfError;
 use image_archive::ArchiveError;
 
 use crate::declarations::ModuleReference;
@@ -108,6 +109,11 @@ pub(crate) enum FetchError {
         delta: PathBuf,
         fault: DeltaFault,
     },
+    /// A fixup that the declaration of `file` lists cannot be made on its public copy.
+    Fixup {
+        file: PathBuf,
+        source: ElfError,
+    },
 }
 
 impl fmt::Display for FetchError {
@@ -196,6 +202,12 @@ impl fmt::Display for FetchError {
                 write!(f, "{} is no delta file: {source}", delta.display())
             }
             Self::Delta { delta, fault } => write!(f, "{}: {fault}", delta.display()),
+            Self::Fixup { file, source } => write!(
+                f,
+                "a fixup that the declaration of {} lists cannot be made on its public copy: \
+                 {source}",
+                file.display()
+            ),
         }
     }
 }
@@ -211,6 +223,7 @@ impl Error for FetchError {
             Self::Download { source, .. } => Some(&**source),
             Self::DeltaFile { source, .. } => Some(source),
             Self::Delta { fault, .. } => Some(fault),
+            Self::Fixup { source, .. } => Some(source),
             Self::ImageArchive { error, .. } => Some(error),
             Self::NotInTree { .. }
             | Self::UnknownSource { .. }
@@ -277,6 +290,7 @@ pub(crate) enum PropertyFault {
     NotSha256,
     NotSize,
     NotModuleReference,
+    NotFixups,
 }
 
 impl fmt::Display for DeclarationError {
@@ -296,6 +310,10 @@ impl fmt::Display for DeclarationError {
                     PropertyFault::NotSize => "is not a length in bytes",
                     PropertyFault::NotModuleReference => {
                         "starts with // but is not //<namespace>:<name>"
+                    }
+                    PropertyFault::NotFixups => {
+                        "is not a list of fixups, each one of replace_needed: [from, to], \
+                         add_needed: library and set_soname: soname"
                     }
                 };
                 write!(f, "{file}: the property {property} {fault}")

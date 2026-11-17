@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: The halogenOS Project
+# SPDX-License-Identifier: GPL-3.0-or-later
+[workspace]
+members = ["."]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+unused_results = "deny"
+warnings = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+let_underscore_must_use = "deny"
+allow_attributes = "deny"
+format_push_string = "deny"
+
+[package]
+name = "elf-needed"
+description = "The edits of the needed libraries and the soname of an ELF file that extract-utils makes, byte for byte"
+version.workspace = true
+edition.workspace = true
+license = "GPL-3.0-or-later AND LGPL-2.1-or-later AND Apache-2.0"
+
+[lints]
+workspace = true
