@@ -3,10 +3,10 @@
     "kati-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1794364779,
-        "narHash": "sha256-Rzg3oauxZaBF/SdlXR84D4kMVz67SbAEw5IkurZNkTw=",
+        "lastModified": 1794841115,
+        "narHash": "sha256-0FMmUhiDrgXvRPmmJnVrSAkdqqP9CfWJWWVUC5bCtBQ=",
         "ref": "XOS-17.0",
-        "rev": "c7a55eafb5174594c8f52319751192c9fa95b343",
+        "rev": "6d267e55d86ef3700d7fd2256c72b6103eebb58d",
         "shallow": true,
         "type": "git",
         "url": "https://git.halogenos.org/halogenOS/android_build_kati"
@@ -44,10 +44,10 @@
     "siso-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1794731087,
-        "narHash": "sha256-UxTTCJpLMaE0odj1BeMsDNn7Rc8Yp9eyzkrnR/5FzeE=",
+        "lastModified": 1794825807,
+        "narHash": "sha256-/HtInRsNx8ggJgibGMEyO2NCF26dHd0STf7I16W7er4=",
         "ref": "XOS-17.0",
-        "rev": "a429673577e72d760709cc5a40031121524f8b61",
+        "rev": "9a0853d7242babf1a63bd4f23e564a6f776ee342",
         "shallow": true,
         "type": "git",
         "url": "https://git.halogenos.org/halogenOS/android_build_siso"
