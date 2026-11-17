@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: The halogenOS Project
+# SPDX-License-Identifier: GPL-3.0-or-later
+[workspace]
+members = ["."]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+crc32fast = "=1.5.3"
+lzma-rust2 = { version = "=0.25.0", default-features = false, features = ["std"] }
+sevenz-rust2 = { version = "=0.25.0", default-features = false }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_results = "deny"
+warnings = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+let_underscore_must_use = "deny"
+
+[package]
+name = "image-archive"
+description = "Partition images read from a 7z archive split into parts, from all its bytes or only the bytes that an image needs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+crc32fast.workspace = true
+lzma-rust2.workspace = true
+sevenz-rust2.workspace = true
+
+[dev-dependencies]
+sevenz-rust2 = { workspace = true, features = ["compress"] }
+
+[lints]
+workspace = true

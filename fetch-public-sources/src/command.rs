@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The halogenOS Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! The programs that the tool runs: git, and the archive and filesystem tools of the devshell.
+//! The programs that the tool runs: git, and the filesystem tools of the devshell.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{BufReader, Read, Write};
@@ -10,9 +10,8 @@ use std::process::{Command, Output, Stdio};
 use crate::error::{CommandError, CommandFailure};
 use crate::progress::Step;
 
-/// The bytes that end a progress line: git rewrites its line after a carriage return, and 7-Zip
-/// erases its line with backspaces.
-const PROGRESS_LINE_ENDS: &[u8] = b"\n\r\x08";
+/// The bytes that end a progress line: git rewrites its line after a carriage return.
+const PROGRESS_LINE_ENDS: &[u8] = b"\n\r";
 
 /// A run of `program` with `arguments`, whose output is read once it ends.
 pub(crate) struct ProgramRun {

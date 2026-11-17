@@ -41,7 +41,7 @@ pub(crate) fn fetch_public_copies<'a>(
                 fetch_from_git(&commit, name, files, fetching)?
             }
             SourceLocation::ImageArchive { parts } => {
-                fetch_from_images(&ImageArchive::fetch(cache, name, parts)?, name, files)?
+                fetch_from_images(&mut ImageArchive::fetch(cache, name, parts)?, name, files)?
             }
             SourceLocation::OtaPackage => {
                 return Err(FetchError::OtaPackage {
@@ -103,7 +103,7 @@ fn fetch_from_git<'a>(
 }
 
 fn fetch_from_images<'a>(
-    archive: &ImageArchive,
+    archive: &mut ImageArchive,
     source: &str,
     files: Vec<&'a DeclaredFile>,
 ) -> Result<Vec<(&'a DeclaredFile, Vec<u8>)>, FetchError> {

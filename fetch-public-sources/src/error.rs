@@ -7,10 +7,12 @@ use std::error::Error;
 use std::ffi::OsString;
 use std::fmt;
 use std::io;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::process::ExitStatus;
 
 use byte_delta::DeltaFault;
+use image_archive::ArchiveError;
 
 use crate::declarations::ModuleReference;
 use crate::digest::Sha256Digest;
@@ -54,6 +56,17 @@ pub(crate) enum FetchError {
         url: String,
         source: Box<ureq::Error>,
     },
+    /// The server answered a range request with another status than 206.
+    RangeRefused {
+        url: String,
+        status: u16,
+    },
+    /// The body of the response to the request for `range` ended at `end`.
+    RangeEndedEarly {
+        url: String,
+        range: Range<u64>,
+        end: u64,
+    },
     PartDiffers {
         url: String,
         listed: Sha256Digest,
@@ -62,6 +75,12 @@ pub(crate) enum FetchError {
     NotInSource {
         source: String,
         path: String,
+    },
+    /// The image archive of the source `source` could not be opened, or an image not unpacked
+    /// from it.
+    ImageArchive {
+        source: String,
+        error: ArchiveError,
     },
     /// The image of a partition in an image archive has neither erofs nor ext4.
     UnknownFilesystem {
@@ -131,12 +150,24 @@ impl fmt::Display for FetchError {
             ),
             Self::Command(source) => source.fmt(f),
             Self::Download { url, source } => write!(f, "could not download {url}: {source}"),
+            Self::RangeRefused { url, status } => write!(
+                f,
+                "{url} answered a request for a range of its bytes with the status {status}"
+            ),
+            Self::RangeEndedEarly { url, range, end } => write!(
+                f,
+                "the bytes {}..{} of {url} ended at byte {end}",
+                range.start, range.end
+            ),
             Self::PartDiffers { url, listed, found } => write!(
                 f,
                 "{url} has the SHA-256 {found}, and its public_source declares {listed}"
             ),
             Self::NotInSource { source, path } => {
                 write!(f, "the public source {source} has no file {path}")
+            }
+            Self::ImageArchive { source, error } => {
+                write!(f, "the image archive of {source}: {error}")
             }
             Self::UnknownFilesystem { partition } => write!(
                 f,
@@ -180,11 +211,14 @@ impl Error for FetchError {
             Self::Download { source, .. } => Some(&**source),
             Self::DeltaFile { source, .. } => Some(source),
             Self::Delta { fault, .. } => Some(fault),
+            Self::ImageArchive { error, .. } => Some(error),
             Self::NotInTree { .. }
             | Self::UnknownSource { .. }
             | Self::OtaPackage { .. }
             | Self::DefaultSourceNotGit { .. }
             | Self::NoDeclaredSha256 { .. }
+            | Self::RangeRefused { .. }
+            | Self::RangeEndedEarly { .. }
             | Self::PartDiffers { .. }
             | Self::NotInSource { .. }
             | Self::UnknownFilesystem { .. }

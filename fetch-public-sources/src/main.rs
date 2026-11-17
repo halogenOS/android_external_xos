@@ -10,6 +10,7 @@
 #![forbid(unsafe_code)]
 
 mod cache;
+mod cached_part;
 mod command;
 mod declarations;
 mod digest;

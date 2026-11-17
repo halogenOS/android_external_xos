@@ -50,7 +50,10 @@
         fetch-device = final.callPackage ./rust-tool.nix { name = "fetch-device"; };
         fetch-public-sources = final.callPackage ./rust-tool.nix {
           name = "fetch-public-sources";
-          pathDependencies = [ "byte-delta" ];
+          pathDependencies = [
+            "byte-delta"
+            "image-archive"
+          ];
         };
         shape-check = final.callPackage ./rust-tool.nix { name = "shape-check"; };
       };
@@ -122,7 +125,6 @@
                 unzip
                 util-linux
                 xmlstarlet
-                _7zz
                 zip
                 zlib
                 zsh

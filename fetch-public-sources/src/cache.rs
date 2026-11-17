@@ -25,6 +25,12 @@ const REPO_DIRECTORY: &str = ".repo";
 /// `pruneFiles`), so Soong never reads the downloads and unpacked images.
 const SOONG_SKIP_FILE: &str = ".find-ignore";
 
+/// The ending of the sparse file of the cached ranges of a download.
+const RANGED_BYTES_EXTENSION: &str = "sparse";
+
+/// The ending of the file of the list of the cached ranges of a download.
+const RANGES_EXTENSION: &str = "ranges";
+
 pub(crate) struct Cache {
     root: PathBuf,
 }
@@ -54,6 +60,19 @@ impl Cache {
     /// The cached file of the download with the digest `sha256`, which may not exist yet.
     pub(crate) fn download(&self, sha256: Sha256Digest) -> Result<PathBuf, FetchError> {
         Ok(self.directory("sha256")?.join(sha256.to_string()))
+    }
+
+    /// The cached ranges of the download with the digest `sha256`, which may not exist yet: the
+    /// sparse file of their bytes, and the file of the list of them.
+    pub(crate) fn ranged_download(
+        &self,
+        sha256: Sha256Digest,
+    ) -> Result<(PathBuf, PathBuf), FetchError> {
+        let download = self.download(sha256)?;
+        Ok((
+            download.with_extension(RANGED_BYTES_EXTENSION),
+            download.with_extension(RANGES_EXTENSION),
+        ))
     }
 
     /// The bare repository that caches the commits of the repository at `url`, named by the
