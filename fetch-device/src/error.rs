@@ -43,9 +43,6 @@ pub enum FetchError {
     Dependency(DependencyError),
     Conflict(ProjectConflict),
     LocalManifest(LocalManifestError),
-    AlreadyInTree {
-        device: String,
-    },
     AfterEarlierAdditions {
         added: Vec<TreePath>,
         source: Box<FetchError>,
@@ -148,11 +145,6 @@ impl fmt::Display for FetchError {
             Self::Dependency(error) => error.fmt(formatter),
             Self::Conflict(error) => error.fmt(formatter),
             Self::LocalManifest(error) => error.fmt(formatter),
-            Self::AlreadyInTree { device } => write!(
-                formatter,
-                "{device} and every repository it depends on are already in the tree, so lunch \
-                 failed for another reason. Read the lunch error above."
-            ),
             Self::AfterEarlierAdditions { added, source } => write!(
                 formatter,
                 "{source} {LOCAL_MANIFEST_DIRECTORY}/{LOCAL_MANIFEST_NAME} already lists {} from \
@@ -253,8 +245,7 @@ impl std::error::Error for FetchError {
             | Self::ServerProjectMissing
             | Self::DeviceNotFound { .. }
             | Self::SeveralDevicesOnServer { .. }
-            | Self::SeveralTrackedDevices { .. }
-            | Self::AlreadyInTree { .. } => None,
+            | Self::SeveralTrackedDevices { .. } => None,
         }
     }
 }

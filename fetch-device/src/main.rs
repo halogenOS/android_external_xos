@@ -31,25 +31,30 @@ use walk::{
 /// The manifest project whose remote fetches from the server that holds the device trees.
 const SERVER_PROJECT_PATH: &str = "external/xos";
 
-const USAGE: &str = "Usage: fetch-device [--dry-run] <device>\n\n\
-Finds the device tree of <device> on the server, adds it and every repository listed in the\n\
-aosp.dependencies files to .repo/local_manifests/roomservice.xml and syncs them. Then\n\
-fetch-public-sources places the prebuilt files of the public sources that the device tree and\n\
-the vendor tree of <device> declare.\n\
---dry-run prints what would be added and changes nothing.";
+const USAGE: &str = "Usage: fetch-device [--dry-run] [--if-tracked] <device>\n\n\
+Finds the device tree of <device> in the manifest or on the server, adds it and every\n\
+repository listed in the aosp.dependencies files to .repo/local_manifests/roomservice.xml\n\
+and syncs the ones missing from the tree. Then fetch-public-sources places the prebuilt files\n\
+of the public sources that the device tree and the vendor tree of <device> declare, also when\n\
+every repository was in the tree already.\n\
+--dry-run prints what would be added and changes nothing. --if-tracked does nothing for a\n\
+device whose tree the manifest does not list, such as a device of AOSP, which lunch runs.";
 
 struct FetchRequest {
     device: DeviceName,
     dry_run: bool,
+    if_tracked: bool,
 }
 
 impl FetchRequest {
     fn from_arguments(arguments: impl Iterator<Item = String>) -> Option<Self> {
         let mut device = None;
         let mut dry_run = false;
+        let mut if_tracked = false;
         for argument in arguments {
             match argument.as_str() {
                 "--dry-run" => dry_run = true,
+                "--if-tracked" => if_tracked = true,
                 option if option.starts_with('-') => return None,
                 _ if device.is_none() => device = Some(DeviceName::new(argument)?),
                 _ => return None,
@@ -58,6 +63,7 @@ impl FetchRequest {
         Some(Self {
             device: device?,
             dry_run,
+            if_tracked,
         })
     }
 }
@@ -113,6 +119,7 @@ fn fetch_device(request: &FetchRequest) -> Result<(), FetchError> {
 
     let device = match device::find_tracked(&manifest.projects, &request.device)[..] {
         [tracked] => tracked.clone(),
+        [] if request.if_tracked => return Ok(()),
         [] => find_device_on_server(&forgejo, &request.device, &server_remote)?,
         ref several => {
             return Err(FetchError::SeveralTrackedDevices {
@@ -148,15 +155,13 @@ fn fetch_device(request: &FetchRequest) -> Result<(), FetchError> {
             .map(|project| project.path.clone())
             .collect();
         if to_sync.is_empty() {
-            if added.is_empty() {
-                return Err(FetchError::AlreadyInTree {
-                    device: request.device.to_string(),
-                });
-            }
             println!(
                 "{} and every repository it depends on are in the tree.",
                 request.device
             );
+            if request.dry_run {
+                return Ok(());
+            }
             let trees = public_sources::declaring_trees(&top, &device_tree);
             return public_sources::place(&top, trees)
                 .map_err(|error| FetchError::from(error).after_additions(&added));
