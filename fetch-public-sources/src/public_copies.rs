@@ -14,7 +14,7 @@ use crate::declarations::{Declarations, DeclaredFile, SourceLocation};
 use crate::digest::Sha256Digest;
 use crate::error::FetchError;
 use crate::git::GitCommit;
-use crate::image_archive::{ImageArchive, image_location};
+use crate::image_archive::{ArchiveFile, ImageArchive};
 use crate::progress::{FileCount, Step};
 
 /// The public copy of each of `files`, read from the cache where it has the copy, and fetched
@@ -151,27 +151,46 @@ fn fetch_from_images<'a>(
     source: &str,
     files: Vec<&'a DeclaredFile>,
 ) -> Result<Vec<(&'a DeclaredFile, Vec<u8>)>, FetchError> {
-    let mut by_partition: BTreeMap<&str, Vec<&DeclaredFile>> = BTreeMap::new();
+    let mut by_partition: BTreeMap<&str, Vec<(&DeclaredFile, ArchiveFile<'_>)>> = BTreeMap::new();
     for file in files {
         if file.sha256.is_none() {
             return Err(FetchError::NoDeclaredSha256 {
                 file: file.tree.clone(),
             });
         }
-        let (partition, _) = image_location(&file.path);
-        by_partition.entry(partition).or_default().push(file);
+        let archive_file = ArchiveFile::named_by(&file.path);
+        by_partition
+            .entry(archive_file.partition())
+            .or_default()
+            .push((file, archive_file));
     }
     let mut copies = Vec::new();
     for (partition, files) in by_partition {
         let image = archive.unpack_image(partition)?;
+        let filesystem = files
+            .iter()
+            .any(|(_, archive_file)| matches!(archive_file, ArchiveFile::InImage { .. }))
+            .then(|| image.filesystem())
+            .transpose()?;
         let reading = Step::of_items(
             format!("Reading the files of {partition}.img of {source}"),
             files.len(),
         );
-        for file in &files {
-            let (_, path) = image_location(&file.path);
-            reading.show_detail(path.to_owned());
-            copies.push((*file, image.read(path)?));
+        for (file, archive_file) in &files {
+            let copy = match archive_file {
+                ArchiveFile::WholeImage { .. } => {
+                    reading.show_detail(format!("{partition}.img"));
+                    image.read()?
+                }
+                ArchiveFile::InImage { path, .. } => {
+                    reading.show_detail((*path).to_owned());
+                    filesystem
+                        .as_ref()
+                        .expect("the filesystem is read for every image with a file in it")
+                        .read(path)?
+                }
+            };
+            copies.push((*file, copy));
             reading.count_item();
         }
         reading.finish(format!(

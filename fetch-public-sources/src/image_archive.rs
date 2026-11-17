@@ -5,7 +5,8 @@
 //! releases of a phone. Where the server answers range requests, the cache gets only the bytes of
 //! the parts that the images need. Elsewhere each part is downloaded into the cache and checked
 //! against its declared SHA-256. The image-archive crate unpacks the image of a partition, and the
-//! filesystem tools of the devshell read the files out of it.
+//! filesystem tools of the devshell read the files out of it. A path of a partition name alone
+//! names the whole image.
 
 use std::borrow::Borrow;
 use std::fs::{self, File};
@@ -104,7 +105,7 @@ impl ImageArchive {
     }
 
     /// The image of `partition`, unpacked from the archive.
-    pub(crate) fn unpack_image(&mut self, partition: &str) -> Result<PartitionImage, FetchError> {
+    pub(crate) fn unpack_image(&mut self, partition: &str) -> Result<UnpackedImage, FetchError> {
         let name = format!("{partition}.img");
         let path = self.unpacking.path.join(&name);
         if self.parts.iter().all(CachedPart::is_whole) {
@@ -116,20 +117,10 @@ impl ImageArchive {
         } else {
             self.extract_from_ranges(partition, &name, &path)?;
         }
-        let filesystem = ProgramRun::new(BLKID)
-            .args(["-o", "value", "-s", "TYPE"])
-            .arg(&path)
-            .stdout()?;
-        let filesystem = match filesystem.trim_ascii() {
-            b"erofs" => Filesystem::Erofs,
-            b"ext4" => Filesystem::Ext4,
-            _ => {
-                return Err(FetchError::UnknownFilesystem {
-                    partition: partition.to_owned(),
-                });
-            }
-        };
-        Ok(PartitionImage { path, filesystem })
+        Ok(UnpackedImage {
+            partition: partition.to_owned(),
+            path,
+        })
     }
 
     /// Fetch the bytes of the archive that the image of `partition` needs, and write the image,
@@ -302,14 +293,28 @@ fn archive_error(source: &str) -> impl Fn(ArchiveError) -> FetchError + '_ {
     }
 }
 
-/// The partition and the path in its image of `device_path`, a path on the phone without a
-/// leading `/`, as the stock firmware lays out its files.
-pub(crate) fn image_location(device_path: &str) -> (&str, &str) {
-    let (partition, rest) = device_path.split_once('/').unwrap_or((device_path, ""));
-    if partition == ROOT_PARTITION {
-        (partition, device_path)
-    } else {
-        (partition, rest)
+/// A file of an image archive, as a declaration names it by a path on the phone without a leading
+/// `/`, or by a partition name alone for the whole image of the partition.
+#[derive(Clone, Copy)]
+pub(crate) enum ArchiveFile<'a> {
+    WholeImage { partition: &'a str },
+    InImage { partition: &'a str, path: &'a str },
+}
+
+impl<'a> ArchiveFile<'a> {
+    /// The file that `path` of a declaration names, as the stock firmware lays out its files.
+    pub(crate) fn named_by(path: &'a str) -> Self {
+        match path.split_once('/') {
+            None => Self::WholeImage { partition: path },
+            Some((partition, _)) if partition == ROOT_PARTITION => Self::InImage { partition, path },
+            Some((partition, path)) => Self::InImage { partition, path },
+        }
+    }
+
+    pub(crate) fn partition(self) -> &'a str {
+        match self {
+            Self::WholeImage { partition } | Self::InImage { partition, .. } => partition,
+        }
     }
 }
 
@@ -319,12 +324,56 @@ enum Filesystem {
 }
 
 /// The unpacked image of a partition, removed when it is dropped.
-pub(crate) struct PartitionImage {
+pub(crate) struct UnpackedImage {
+    partition: String,
     path: PathBuf,
+}
+
+impl UnpackedImage {
+    /// The bytes of the whole image.
+    pub(crate) fn read(&self) -> Result<Vec<u8>, FetchError> {
+        fs::read(&self.path).map_err(|source| FetchError::Cache {
+            path: self.path.clone(),
+            source,
+        })
+    }
+
+    /// The filesystem of the image, to read the files in it.
+    pub(crate) fn filesystem(&self) -> Result<FilesystemImage<'_>, FetchError> {
+        let filesystem = ProgramRun::new(BLKID)
+            .args(["-o", "value", "-s", "TYPE"])
+            .arg(&self.path)
+            .stdout()?;
+        let filesystem = match filesystem.trim_ascii() {
+            b"erofs" => Filesystem::Erofs,
+            b"ext4" => Filesystem::Ext4,
+            _ => {
+                return Err(FetchError::UnknownFilesystem {
+                    partition: self.partition.clone(),
+                });
+            }
+        };
+        Ok(FilesystemImage {
+            image: self,
+            filesystem,
+        })
+    }
+}
+
+impl Drop for UnpackedImage {
+    fn drop(&mut self) {
+        // The directory of the unpacked files is removed at the end of the run anyway.
+        let _left_for_the_directory = fs::remove_file(&self.path);
+    }
+}
+
+/// An unpacked image whose filesystem is known.
+pub(crate) struct FilesystemImage<'a> {
+    image: &'a UnpackedImage,
     filesystem: Filesystem,
 }
 
-impl PartitionImage {
+impl FilesystemImage<'_> {
     /// The contents of the file at `path` in the image. A path that the image does not have reads
     /// as no bytes, which the check against the declared SHA-256 of the file finds.
     pub(crate) fn read(&self, path: &str) -> Result<Vec<u8>, FetchError> {
@@ -337,14 +386,7 @@ impl PartitionImage {
                 .arg("-R")
                 .arg(format!("cat {absolute}")),
         };
-        Ok(run.arg(&self.path).stdout()?)
-    }
-}
-
-impl Drop for PartitionImage {
-    fn drop(&mut self) {
-        // The directory of the unpacked files is removed at the end of the run anyway.
-        let _left_for_the_directory = fs::remove_file(&self.path);
+        Ok(run.arg(&self.image.path).stdout()?)
     }
 }
 
