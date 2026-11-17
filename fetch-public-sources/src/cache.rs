@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: The halogenOS Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! The cache of downloads in the source tree, beside the files it is for: a file of an archive by
-//! its SHA-256, and a bare repository for every git source. A new run fetches only what the cache
-//! does not have.
+//! The cache of downloads in the source tree, beside the files it is for: a file of an archive, or
+//! the public copy of a file that the tree has with fixups or a delta, by its SHA-256, and a bare
+//! repository for every git source. A new run fetches only what the cache does not have.
 
 use std::env;
 use std::fs;

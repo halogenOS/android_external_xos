@@ -5,6 +5,8 @@
 //! against their declarations.
 
 use std::collections::BTreeMap;
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::cache::Cache;
@@ -15,17 +17,21 @@ use crate::git::GitCommit;
 use crate::image_archive::{ImageArchive, image_location};
 use crate::progress::{FileCount, Step};
 
-/// The public copy of each of `files`, fetched source by source.
+/// The public copy of each of `files`, read from the cache where it has the copy, and fetched
+/// source by source elsewhere.
 pub(crate) fn fetch_public_copies<'a>(
     cache: &Cache,
     declarations: &Declarations,
     files: impl IntoIterator<Item = &'a DeclaredFile>,
 ) -> Result<Vec<(&'a DeclaredFile, Vec<u8>)>, FetchError> {
+    let mut copies = Vec::new();
     let mut by_source: BTreeMap<&str, Vec<&DeclaredFile>> = BTreeMap::new();
     for file in files {
-        by_source.entry(&file.source).or_default().push(file);
+        match read_kept_copy(cache, file)? {
+            Some(copy) => copies.push((file, copy)),
+            None => by_source.entry(&file.source).or_default().push(file),
+        }
     }
-    let mut copies = Vec::new();
     for (name, files) in by_source {
         let location = declarations
             .sources
@@ -52,10 +58,48 @@ pub(crate) fn fetch_public_copies<'a>(
         };
         for (file, bytes) in &fetched {
             check_declared(file, bytes)?;
+            keep_copy(cache, file, bytes)?;
         }
         copies.extend(fetched);
     }
     Ok(copies)
+}
+
+/// The file of the cache with the public copy of `file`, for a file that the tree has with
+/// fixups or a delta and whose SHA-256 is declared. Only the public copy of such a file tells
+/// whether the file in the tree is in place, so a later run reads the copy from the cache.
+fn kept_copy_path(cache: &Cache, file: &DeclaredFile) -> Result<Option<PathBuf>, FetchError> {
+    match file.sha256 {
+        Some(sha256) if !file.is_unchanged_copy() => Ok(Some(cache.download(sha256)?)),
+        _ => Ok(None),
+    }
+}
+
+fn read_kept_copy(cache: &Cache, file: &DeclaredFile) -> Result<Option<Vec<u8>>, FetchError> {
+    let Some(path) = kept_copy_path(cache, file)? else {
+        return Ok(None);
+    };
+    match fs::read(&path) {
+        Ok(copy) => Ok(Some(copy)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(FetchError::Cache { path, source }),
+    }
+}
+
+/// Write `copy`, checked against the declaration of `file`, into the cache where the cache keeps
+/// the copy of `file`. The copy gets its name only once it is whole, so a run that stops halfway
+/// leaves no copy that a later run reads.
+fn keep_copy(cache: &Cache, file: &DeclaredFile, copy: &[u8]) -> Result<(), FetchError> {
+    let Some(path) = kept_copy_path(cache, file)? else {
+        return Ok(());
+    };
+    let partial = path.with_extension("partial");
+    let cache_error = |source| FetchError::Cache {
+        path: partial.clone(),
+        source,
+    };
+    fs::write(&partial, copy).map_err(cache_error)?;
+    fs::rename(&partial, &path).map_err(cache_error)
 }
 
 /// The copies of `files` in `commit`, whose fetch shows on `fetching`.
