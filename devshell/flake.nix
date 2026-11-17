@@ -57,6 +57,7 @@
         fetch-public-sources = final.callPackage ./rust-tool.nix {
           name = "fetch-public-sources";
           pathDependencies = [
+            "blob-fixups"
             "byte-delta"
             "elf-needed"
             "image-archive"

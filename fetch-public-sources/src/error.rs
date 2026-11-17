@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::process::ExitStatus;
 
 use byte_delta::DeltaFault;
-use elf_needed::ElfError;
+use blob_fixups::ElfError;
 use image_archive::ArchiveError;
 
 use crate::declarations::ModuleReference;
@@ -313,7 +313,10 @@ impl fmt::Display for DeclarationError {
                     }
                     PropertyFault::NotFixups => {
                         "is not a list of fixups, each one of replace_needed: [from, to], \
-                         add_needed: library and set_soname: soname"
+                         add_needed: library, set_soname: soname and binary_regex_replace: \
+                         [pattern, replacement], with library names that are not empty and \
+                         have no NUL, a pattern of literal ASCII characters, . and a backslash \
+                         before punctuation, and an ASCII replacement without a backslash"
                     }
                 };
                 write!(f, "{file}: the property {property} {fault}")

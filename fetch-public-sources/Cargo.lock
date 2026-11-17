@@ -24,6 +24,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "blob-fixups"
+version = "1.0.0"
+dependencies = [
+ "elf-needed",
+ "serde",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -140,8 +148,8 @@ name = "fetch-public-sources"
 version = "1.0.0"
 dependencies = [
  "android_bp",
+ "blob-fixups",
  "byte-delta",
- "elf-needed",
  "image-archive",
  "indicatif",
  "serde_json",

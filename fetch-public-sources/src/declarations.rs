@@ -7,7 +7,8 @@
 //! module. A delta file can be the one file of a `filegroup` of another namespace, named
 //! `//<namespace>:<name>`, so the vendor files of a device can keep the deltas of our edits in its
 //! device tree. A declaration lists the fixups that extract-utils makes on a file in `fixups`, in
-//! order, each one of `replace_needed: [from, to]`, `add_needed: library` and `set_soname: soname`.
+//! order, each one of `replace_needed: [from, to]`, `add_needed: library`, `set_soname: soname` and
+//! `binary_regex_replace: [pattern, replacement]`.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashMap};
@@ -17,10 +18,10 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use android_bp::{BluePrint, Module, Value};
+use blob_fixups::{Fixup, RegexReplacement};
 
 use crate::digest::Sha256Digest;
 use crate::error::{DeclarationError, DeclarationFault, PropertyFault};
-use crate::fixups::Fixup;
 
 const BLUEPRINT_FILE: &str = "Android.bp";
 
@@ -533,7 +534,9 @@ impl<'a> Properties<'a> {
     }
 
     /// The fixup that these properties are, `None` where they are not exactly one of
-    /// `replace_needed: [from, to]`, `add_needed: library` and `set_soname: soname`.
+    /// `replace_needed: [from, to]`, `add_needed: library`, `set_soname: soname` and
+    /// `binary_regex_replace: [pattern, replacement]` with names and a pattern that blob-fixups
+    /// reads.
     fn fixup(self) -> Option<Fixup> {
         let mut properties = self.0.iter();
         let (Some((edit, value)), None) = (properties.next(), properties.next()) else {
@@ -542,17 +545,25 @@ impl<'a> Properties<'a> {
         match (edit.as_str(), value) {
             ("replace_needed", Value::Array(names)) => match names.as_slice() {
                 [Value::String(from), Value::String(to)] => Some(Fixup::ReplaceNeeded {
-                    from: from.clone(),
-                    to: to.clone(),
+                    from: from.parse().ok()?,
+                    to: to.parse().ok()?,
                 }),
                 _ => None,
             },
             ("add_needed", Value::String(library)) => Some(Fixup::AddNeeded {
-                library: library.clone(),
+                library: library.parse().ok()?,
             }),
             ("set_soname", Value::String(soname)) => Some(Fixup::SetSoname {
-                soname: soname.clone(),
+                soname: soname.parse().ok()?,
             }),
+            ("binary_regex_replace", Value::Array(texts)) => match texts.as_slice() {
+                [Value::String(pattern), Value::String(replacement)] => {
+                    RegexReplacement::new(pattern, replacement)
+                        .ok()
+                        .map(Fixup::BinaryRegexReplace)
+                }
+                _ => None,
+            },
             _ => None,
         }
     }
