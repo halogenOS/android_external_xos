@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::{self, Path, PathBuf};
 
 use crate::cache::Cache;
 use crate::command::ProgramRun;
@@ -180,6 +180,30 @@ impl GitCommit {
             .arg(REMOTE)
             .args(wanted)
             .run_showing_progress(step)
+    }
+
+    /// The id that each of `files` of the tree would have as an object of the repository, in
+    /// order, computed from the file as it is. Git reads each path as one line, so no path may
+    /// contain a newline.
+    pub(crate) fn object_ids(&self, files: &[PathBuf]) -> Result<Vec<String>, FetchError> {
+        let mut paths = Vec::new();
+        for file in files {
+            // Git runs in the repository, so it reads a relative path from there.
+            let absolute = path::absolute(file).map_err(|source| FetchError::Tree {
+                path: file.clone(),
+                source,
+            })?;
+            paths.extend_from_slice(absolute.as_os_str().as_bytes());
+            paths.push(b'\n');
+        }
+        let ids = self
+            .git()
+            .args(["hash-object", "--no-filters", "--stdin-paths"])
+            .stdout_with_input(&paths)?;
+        Ok(String::from_utf8_lossy(&ids)
+            .lines()
+            .map(str::to_owned)
+            .collect())
     }
 
     /// The contents of `entry`. Where the commit contains the Git LFS pointer of the file, the

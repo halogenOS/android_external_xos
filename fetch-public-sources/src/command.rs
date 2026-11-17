@@ -5,7 +5,9 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::{BufReader, Read, Write};
+use std::panic;
 use std::process::{Command, Output, Stdio};
+use std::thread;
 
 use crate::error::{CommandError, CommandFailure};
 use crate::progress::Step;
@@ -78,9 +80,9 @@ impl ProgramRun {
         }
     }
 
-    /// The standard output of the program that reads `input`, a few bytes that fit into the
-    /// buffer of a pipe, so the input is written whole before the output is read. The program must
-    /// end successfully.
+    /// The standard output of the program that reads `input`, written while the output is read,
+    /// so a program that answers each line of a long input never waits on a full pipe. The
+    /// program must end successfully.
     pub(crate) fn stdout_with_input(self, input: &[u8]) -> Result<Vec<u8>, CommandError> {
         let start_error = |source| self.error(CommandFailure::Start(source));
         let mut child = self
@@ -90,15 +92,23 @@ impl ProgramRun {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(start_error)?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(input).map_err(start_error)?;
+        let stdin = child.stdin.take();
+        let (output, written) = thread::scope(|scope| {
+            // The pipe closes when the thread drops it, which ends the input of the program.
+            let writing =
+                scope.spawn(move || stdin.map_or(Ok(()), |mut stdin| stdin.write_all(input)));
+            (child.wait_with_output(), writing.join())
+        });
+        let output = output.map_err(start_error)?;
+        // A program that fails before it reads all of its input breaks the pipe, so its exit
+        // tells more than the failed write.
+        if !output.status.success() {
+            return Err(self.exit_error(&output));
         }
-        let output = child.wait_with_output().map_err(start_error)?;
-        if output.status.success() {
-            Ok(output.stdout)
-        } else {
-            Err(self.exit_error(&output))
-        }
+        written
+            .unwrap_or_else(|panic| panic::resume_unwind(panic))
+            .map_err(start_error)?;
+        Ok(output.stdout)
     }
 
     /// Run the program, which must end successfully, and show each progress line that it writes

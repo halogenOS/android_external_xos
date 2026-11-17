@@ -37,7 +37,9 @@ fetch-public-sources write-deltas <dir>...\n\n\
 place fetches the files of the public sources that the Android.bp files in <dir> and below\n\
 declare, checks each against its declaration and writes it into the tree, with the declared\n\
 fixups made on it and our edit applied where a declaration names a delta file. Files that git\n\
-tracks are left as they are. write-deltas writes each declared delta file: our edit that makes\n\
+tracks are left as they are, and files already in place are found before anything is fetched:\n\
+an unchanged copy by its declared SHA-256, a file of a default source by its git object id.\n\
+write-deltas writes each declared delta file: our edit that makes\n\
 the file in the tree from its public copy with the declared fixups made on it.\n\n\
 Both run inside a tree that repo manages and keep the downloads in\n\
 .cache/fetch-public-sources at the top of the tree.";

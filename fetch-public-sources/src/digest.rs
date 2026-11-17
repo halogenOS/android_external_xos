@@ -4,6 +4,9 @@
 //! SHA-256 digests, as the `public_source` declarations write them.
 
 use std::fmt;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader};
+use std::path::Path;
 use std::str::FromStr;
 
 use sha2::{Digest, Sha256};
@@ -15,6 +18,21 @@ pub(crate) struct Sha256Digest([u8; 32]);
 impl Sha256Digest {
     pub(crate) fn of(bytes: &[u8]) -> Self {
         Self::from(Sha256::digest(bytes))
+    }
+
+    /// The digest of the file at `path`, read piece by piece.
+    pub(crate) fn of_file(path: &Path) -> io::Result<Self> {
+        let mut reader = BufReader::new(File::open(path)?);
+        let mut hasher = Sha256::new();
+        loop {
+            let piece = reader.fill_buf()?;
+            if piece.is_empty() {
+                return Ok(Self::from(hasher.finalize()));
+            }
+            hasher.update(piece);
+            let read = piece.len();
+            reader.consume(read);
+        }
     }
 }
 

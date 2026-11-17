@@ -3,8 +3,8 @@
 
 //! Writing the files of the public sources into the tree. A file that the checkout of its
 //! directory tracks is ours and stays as it is, so a full repository placed in the tree by hand
-//! is used as it is. A file whose bytes are already in place is not written again, so a build
-//! does not see it as changed.
+//! is used as it is. A file found in place before the fetch is not fetched, and a file whose
+//! bytes are already in place is not written again, so a build does not see it as changed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -16,7 +16,8 @@ use std::path::{Component, Path, PathBuf};
 use byte_delta::DeltaPieces;
 
 use crate::cache::Cache;
-use crate::declarations::{Declarations, DefaultSource, SourceLocation};
+use crate::declarations::{Declarations, DeclaredFile, DefaultSource, SourceLocation};
+use crate::digest::Sha256Digest;
 use crate::error::FetchError;
 use crate::fixups::make_fixups;
 use crate::git::{EntryMode, GitCommit, TreeEntry, tracked_files};
@@ -53,13 +54,19 @@ pub(crate) fn place_declared_files(
     declarations: &Declarations,
     tracked: &mut TrackedFiles,
 ) -> Result<(), FetchError> {
-    let mut untracked = Vec::new();
+    let mut to_place = Vec::new();
+    let mut in_place = 0;
     for file in declarations.files.values() {
-        if !tracked.contains(&file.tree)? {
-            untracked.push(file);
+        if tracked.contains(&file.tree)? {
+            continue;
+        }
+        if is_unchanged_copy_in_place(file)? {
+            in_place += 1;
+        } else {
+            to_place.push(file);
         }
     }
-    let copies = fetch_public_copies(cache, declarations, untracked)?;
+    let copies = fetch_public_copies(cache, declarations, to_place)?;
     let total = copies.len();
     let placing = Step::of_items("Placing the declared files", total);
     let mut written = 0;
@@ -81,10 +88,27 @@ pub(crate) fn place_declared_files(
         placing.count_item();
     }
     placing.finish(format!(
-        "Placed {}, {written} of them new or changed",
-        FileCount::declared(total)
+        "Found {} in place, placed {total}, {written} of them new or changed",
+        FileCount::declared(in_place)
     ));
     Ok(())
+}
+
+/// Whether `file` is in the tree as its unchanged public copy, found by its declared SHA-256
+/// without fetching the copy. A file with fixups or a delta has other bytes than its public
+/// copy, so only that copy tells whether the file is in place.
+fn is_unchanged_copy_in_place(file: &DeclaredFile) -> Result<bool, FetchError> {
+    let Some(sha256) = file.sha256.filter(|_| file.is_unchanged_copy()) else {
+        return Ok(false);
+    };
+    if !is_file_of_mode(&file.tree, EntryMode::File) {
+        return Ok(false);
+    }
+    let found = Sha256Digest::of_file(&file.tree).map_err(|source| FetchError::Tree {
+        path: file.tree.clone(),
+        source,
+    })?;
+    Ok(found == sha256)
 }
 
 /// Write the delta file of every declared file with one: our edit that makes the file in the
@@ -149,7 +173,7 @@ pub(crate) fn place_package_files(
     let fetching = Step::of_unknown_amount(format!("Fetching {}", package.source));
     let commit = GitCommit::fetch(cache, url, commit, &fetching)?;
     let ours = tracked.below(&package.dir)?;
-    let placed: Vec<TreeEntry> = commit
+    let package_files: Vec<TreeEntry> = commit
         .files()?
         .into_iter()
         .filter(|entry| {
@@ -160,11 +184,16 @@ pub(crate) fn place_package_files(
                     .contains_key(&package.dir.join(&entry.path))
         })
         .collect();
+    let total = package_files.len();
+    let placed = without_files_in_place(&commit, &package.dir, package_files)?;
     commit.fetch_contents(&placed, &fetching)?;
     fetching.finish(format!(
-        "Fetched {} of {}",
-        FileCount::of(placed.len()),
-        package.source
+        "Found {} of {} of {} in place in {}, fetched {}",
+        total - placed.len(),
+        FileCount::of(total),
+        package.source,
+        package.dir.display(),
+        placed.len()
     ));
     let placing = Step::of_items(
         format!("Placing {} in {}", package.source, package.dir.display()),
@@ -189,6 +218,31 @@ pub(crate) fn place_package_files(
         package.dir.display()
     ));
     Ok(())
+}
+
+/// The entries of `commit` among `entries` whose file below `dir` does not have their mode and
+/// contents yet, found without fetching any contents: git computes the object id of each file
+/// in place.
+fn without_files_in_place(
+    commit: &GitCommit,
+    dir: &Path,
+    entries: Vec<TreeEntry>,
+) -> Result<Vec<TreeEntry>, FetchError> {
+    // Git reads each path as one line, so a file whose path has a newline is fetched.
+    let (checked, unchecked): (Vec<TreeEntry>, Vec<TreeEntry>) =
+        entries.into_iter().partition(|entry| {
+            is_file_of_mode(&dir.join(&entry.path), entry.mode)
+                && !entry.path.as_os_str().as_bytes().contains(&b'\n')
+        });
+    let files: Vec<PathBuf> = checked.iter().map(|entry| dir.join(&entry.path)).collect();
+    let ids = commit.object_ids(&files)?;
+    Ok(checked
+        .into_iter()
+        .zip(ids)
+        .filter(|(entry, id)| entry.object != *id)
+        .map(|(entry, _)| entry)
+        .chain(unchecked)
+        .collect())
 }
 
 /// Whether `path` is a file of the repository of a source, which starts with a dot.
@@ -221,10 +275,7 @@ fn write_file(path: &Path, bytes: &[u8], mode: EntryMode) -> Result<bool, FetchE
             fs::read_link(path).is_ok_and(|target| target.as_os_str().as_encoded_bytes() == bytes)
         }
         EntryMode::File | EntryMode::Executable => {
-            fs::symlink_metadata(path).is_ok_and(|metadata| {
-                metadata.is_file()
-                    && is_executable(&metadata) == matches!(mode, EntryMode::Executable)
-            }) && fs::read(path).is_ok_and(|found| found == bytes)
+            is_file_of_mode(path, mode) && fs::read(path).is_ok_and(|found| found == bytes)
         }
     };
     if in_place {
@@ -252,6 +303,18 @@ fn write_file(path: &Path, bytes: &[u8], mode: EntryMode) -> Result<bool, FetchE
         }
     }
     Ok(true)
+}
+
+/// Whether `path` is a regular file, executable where `mode` is. No file is of the mode of a
+/// symlink.
+fn is_file_of_mode(path: &Path, mode: EntryMode) -> bool {
+    let executable = match mode {
+        EntryMode::File => false,
+        EntryMode::Executable => true,
+        EntryMode::Symlink => return false,
+    };
+    fs::symlink_metadata(path)
+        .is_ok_and(|metadata| metadata.is_file() && is_executable(&metadata) == executable)
 }
 
 fn is_executable(metadata: &fs::Metadata) -> bool {

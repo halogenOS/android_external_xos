@@ -144,6 +144,13 @@ pub(crate) struct DeclaredFile {
     pub(crate) delta: Option<PathBuf>,
 }
 
+impl DeclaredFile {
+    /// Whether the file in the tree is its public copy as it is, without fixups or a delta.
+    pub(crate) fn is_unchanged_copy(&self) -> bool {
+        self.fixups.is_empty() && self.delta.is_none()
+    }
+}
+
 /// A package whose prebuilt files are found at their path in the package in a public source.
 pub(crate) struct DefaultSource {
     pub(crate) dir: PathBuf,
