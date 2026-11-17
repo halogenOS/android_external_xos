@@ -33,6 +33,8 @@ Targets:
                 the dist package, from which the installer page builds
                 the images that contain unfree files, in the folder
                 named after the release in the product directory.
+                Prints the command that serves the installer page
+                with that dist package as its only release.
     sign        Only the signing run of otapackage (requires lunch)
     module      Build only the named module, without a signing run.
                 Needs a module name and makes no package.

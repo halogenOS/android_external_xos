@@ -129,13 +129,18 @@ function build() {
                 # product build is the regular build before signing, then the
                 # signing run of the final goals, and a full device build gives
                 # the signed OTA package its release name. A dist build signs
-                # the dist package in the same signing run.
-                local command=m goals=() finish=print_signed_output
+                # the dist package in the same signing run and prints the
+                # command that tests it in the web installer.
+                local command=m goals=() finish=(print_signed_output)
                 [ "$buildarg" = "mm" ] && command=mmma
                 if [[ -z "$module" && "$target" != *"sdk_phone"* ]]; then
                     goals=(otapackage)
-                    [ "$buildarg" = "dist" ] && goals+=(distpackage)
-                    finish=name_ota_package
+                    finish=(name_ota_package)
+                    if [ "$buildarg" = "dist" ]; then
+                        check_web_installer_flake || return $?
+                        goals+=(distpackage)
+                        finish+=(print_installer_test_command)
+                    fi
                 elif [ "$buildarg" = "dist" ]; then
                     echo "\"build dist\" needs a device product." >&2
                     return 1
@@ -157,9 +162,11 @@ function build() {
                     return 0
                 fi
                 build_and_sign "$command" "${goals[@]}" || return $?
-                local signed_out
+                local signed_out step
                 signed_out="$(signed_product_out)" || return $?
-                "$finish" "$signed_out" || return $?
+                for step in "${finish[@]}"; do
+                    "$step" "$signed_out" || return $?
+                done
             ;;
 
             module-list)
@@ -280,6 +287,25 @@ function name_ota_package() {
     write_sha256sum "$named_ota" || return $?
 
     echob "OTA: $named_ota"
+}
+
+# Fails unless the build environment names the flake of the web installer in
+# WEB_INSTALLER_FLAKE
+function check_web_installer_flake() {
+    [ -n "$WEB_INSTALLER_FLAKE" ] && return 0
+    echo "WEB_INSTALLER_FLAKE does not name the flake of the web installer" >&2
+    return 1
+}
+
+# Prints the dist package that the signing run wrote into the product output
+# directory $1, and the command that serves the web installer with this dist
+# package as its only release
+function print_installer_test_command() {
+    local dist_package command
+    dist_package="$(cat "$1/dist_package_folder.txt")" || return $?
+    printf -v command 'nix run %q -- %q' "$WEB_INSTALLER_FLAKE#test-release" "$dist_package"
+    echob "Dist package: $dist_package"
+    echob "Test it in the web installer: $command"
 }
 
 # Reads build.prop text on stdin, $1 names where it came from
