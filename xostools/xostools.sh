@@ -137,7 +137,6 @@ function build() {
                     goals=(otapackage)
                     finish=(name_ota_package)
                     if [ "$buildarg" = "dist" ]; then
-                        check_web_installer_flake || return $?
                         goals+=(distpackage)
                         finish+=(print_installer_test_command)
                     fi
@@ -289,21 +288,13 @@ function name_ota_package() {
     echob "OTA: $named_ota"
 }
 
-# Fails unless the build environment names the flake of the web installer in
-# WEB_INSTALLER_FLAKE
-function check_web_installer_flake() {
-    [ -n "$WEB_INSTALLER_FLAKE" ] && return 0
-    echo "WEB_INSTALLER_FLAKE does not name the flake of the web installer" >&2
-    return 1
-}
-
 # Prints the dist package that the signing run wrote into the product output
 # directory $1, and the command that serves the web installer with this dist
 # package as its only release
 function print_installer_test_command() {
     local dist_package command
     dist_package="$(cat "$1/dist_package_folder.txt")" || return $?
-    printf -v command 'nix run %q -- %q' "$WEB_INSTALLER_FLAKE#test-release" "$dist_package"
+    printf -v command 'nix run %q -- %q' github:halogenOS/web-installer#test-release "$dist_package"
     echob "Dist package: $dist_package"
     echob "Test it in the web installer: $command"
 }

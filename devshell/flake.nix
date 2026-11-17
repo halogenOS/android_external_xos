@@ -9,6 +9,10 @@
       url = "git+https://git.halogenos.org/halogenOS/android_build_kati?ref=XOS-17.0&shallow=1";
       flake = false;
     };
+    dist-package-src = {
+      url = "git+https://git.halogenos.org/halogenOS/android_build_dist-package?ref=XOS-17.0&shallow=1";
+      flake = false;
+    };
   };
 
   outputs =
@@ -16,6 +20,7 @@
       nixpkgs,
       siso-src,
       kati-src,
+      dist-package-src,
       ...
     }:
     let
@@ -47,6 +52,7 @@
       buildToolsOverlay = final: prev: {
         siso = final.callPackage ./siso { src = siso-src; };
         kati = final.callPackage ./kati { src = kati-src; };
+        dist-package = final.callPackage ./dist-package.nix { src = dist-package-src; };
         fetch-device = final.callPackage ./rust-tool.nix { name = "fetch-device"; };
         fetch-public-sources = final.callPackage ./rust-tool.nix {
           name = "fetch-public-sources";
@@ -83,6 +89,7 @@
                 ccache
                 clang_20
                 clangStdenv
+                dist-package
                 dtc
                 elfutils
                 elfutils.dev
@@ -188,6 +195,7 @@
                       LIBGCC_DIR = "${pkgs.libgcc.out}/lib/gcc/${pkgs.libgcc.stdenv.buildPlatform.config}/${pkgs.libgcc.version}";
                       FONTCONFIG_FILE = with pkgs; makeFontsConf { fontDirectories = [ roboto ]; };
                       BOOTANIM_PYTHON_ENV = "${bootanimPythonEnv}";
+                      DIST_PACKAGE = lib.getExe pkgs.dist-package;
                     }
                 )
               );
@@ -230,6 +238,7 @@
           inherit (pkgs)
             siso
             kati
+            dist-package
             fetch-device
             fetch-public-sources
             shape-check

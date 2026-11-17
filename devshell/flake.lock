@@ -1,5 +1,23 @@
 {
   "nodes": {
+    "dist-package-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1794949370,
+        "narHash": "sha256-+utvCxToCkkGtTKTwaZ+HefpKSLBz+GdZq3Koqw7ZBg=",
+        "ref": "XOS-17.0",
+        "rev": "c2a906505359372dba4e2b1c9d877e014f8d32c4",
+        "shallow": true,
+        "type": "git",
+        "url": "https://git.halogenos.org/halogenOS/android_build_dist-package"
+      },
+      "original": {
+        "ref": "XOS-17.0",
+        "shallow": true,
+        "type": "git",
+        "url": "https://git.halogenos.org/halogenOS/android_build_dist-package"
+      }
+    },
     "kati-src": {
       "flake": false,
       "locked": {
@@ -36,6 +54,7 @@
     },
     "root": {
       "inputs": {
+        "dist-package-src": "dist-package-src",
         "kati-src": "kati-src",
         "nixpkgs": "nixpkgs",
         "siso-src": "siso-src"
