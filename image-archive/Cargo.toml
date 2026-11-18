@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: The halogenOS Project
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 [workspace]
 members = ["."]
 
 [workspace.package]
 version = "1.0.0"
 edition = "2024"
-license = "GPL-3.0-or-later"
+license = "GPL-3.0-only"
 
 [workspace.dependencies]
 crc32fast = "=1.5.3"

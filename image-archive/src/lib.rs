@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: The halogenOS Project
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 //! A 7z archive of the partition images of a stock firmware, each image
 //! named `<partition>.img`, split into parts that follow one another.
 //!

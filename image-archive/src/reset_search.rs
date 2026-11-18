@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: The halogenOS Project
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 //! The search for a reset of the dictionary at or before an image that ends
 //! with its block, reading the block backward from its end in pieces.
 //!

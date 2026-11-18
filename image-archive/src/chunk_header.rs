@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: The halogenOS Project
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 //! The header in front of each chunk of an LZMA2 stream, as
 //! `src/liblzma/lzma/lzma2_decoder.c` of XZ Utils 5.8 reads it: a control
 //! byte, then the sizes of the chunk. lzma-rust2 reads the headers only
