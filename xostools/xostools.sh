@@ -197,11 +197,9 @@ function build() {
 # Runs lunch for the target in this shell. When lunch does not know the device,
 # fetch-device adds its tree and dependencies, and lunch runs again.
 function lunch_or_fetch_device() {
-    local target="$1" device
-    device=${target#*_}
-    device=${device%%-*}
+    local target="$1"
     eval "lunch ${target//-/ }" && return
-    fetch-device "$device" && eval "lunch ${target//-/ }"
+    fetch-device "${target%%-*}" && eval "lunch ${target//-/ }"
 }
 
 # Fails unless KEYS_DIR is unset or contains every key that generateMissingKeys
