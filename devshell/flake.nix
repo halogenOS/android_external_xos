@@ -224,17 +224,18 @@
           pkgs = mkPkgs system;
         in
         {
-          direnvShell = (
+          # Only launchers, so that direnv builds none of the tools of the environment. Nix builds
+          # them when a launcher starts the environment.
+          direnvShell =
+            let
+              launcher = name: text: pkgs.writeShellApplication { inherit name text; };
+            in
             pkgs.mkShell {
               packages = [
-                (pkgs.writeShellApplication {
-                  name = "aosp-env";
-                  text = "nix develop ./external/xos/devshell";
-                })
-                packages.${system}.execShell
+                (launcher "aosp-env" "nix develop ./external/xos/devshell")
+                (launcher "exec-aosp-env" ''nix run ./external/xos/devshell#execShell -- "$@"'')
               ];
-            }
-          );
+            };
           inherit (pkgs)
             siso
             kati
