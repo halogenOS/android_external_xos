@@ -59,8 +59,11 @@ impl std::error::Error for RepoError {
 
 /// Returns the manifest of the checkout as repo resolves it, local manifests included.
 pub fn manifest(top: &Path) -> Result<Vec<u8>, RepoError> {
+    // repo writes a trace of every command into .repo unless REPO_TRACE is 0. That write fails in
+    // a checkout mounted read-only.
     let output = Command::new("repo")
         .arg("manifest")
+        .env("REPO_TRACE", "0")
         .current_dir(top)
         .stdin(Stdio::null())
         .stderr(Stdio::inherit())
