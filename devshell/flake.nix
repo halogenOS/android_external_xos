@@ -61,6 +61,13 @@
             "elf-needed"
             "image-archive"
           ];
+          runtimePrograms = with final; [
+            git
+            git-lfs
+            erofs-utils
+            e2fsprogs
+            util-linux
+          ];
         };
         shape-check = final.callPackage ./rust-tool.nix { name = "shape-check"; };
       };

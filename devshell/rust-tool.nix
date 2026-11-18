@@ -1,13 +1,16 @@
 # SPDX-FileCopyrightText: The halogenOS Project
 # SPDX-License-Identifier: Apache-2.0
 # A Rust tool of external/xos, built from the crate in the directory called `name`. The crates of
-# external/xos in `pathDependencies` are the directories of its path dependencies.
+# external/xos in `pathDependencies` are the directories of its path dependencies. The packages in
+# `runtimePrograms` contain the programs that the tool runs, which it finds on its PATH in any shell.
 {
   lib,
   rustPlatform,
   clippy,
+  makeWrapper,
   name,
   pathDependencies ? [ ],
+  runtimePrograms ? [ ],
 }:
 
 let
@@ -45,6 +48,11 @@ rustPlatform.buildRustPackage {
   nativeCheckInputs = [ clippy ];
   preCheck = ''
     (cd ${name} && cargo clippy --offline --all-targets -- -D warnings)
+  '';
+
+  nativeBuildInputs = lib.optional (runtimePrograms != [ ]) makeWrapper;
+  postInstall = lib.optionalString (runtimePrograms != [ ]) ''
+    wrapProgram $out/bin/${name} --prefix PATH : ${lib.makeBinPath runtimePrograms}
   '';
 
   meta.mainProgram = name;
