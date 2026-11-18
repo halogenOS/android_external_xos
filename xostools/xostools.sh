@@ -269,21 +269,45 @@ function print_signed_output() {
     echob "Signed output: $1"
 }
 
+# Prints the name that build/make gives the packages of the product, such as
+# <name>-ota.zip and <name>-target_files
+function packaging_name() {
+    if [ "$TARGET_BUILD_TYPE" = "debug" ]; then
+        echo "${TARGET_PRODUCT}_debug"
+    else
+        echo "$TARGET_PRODUCT"
+    fi
+}
+
+# Prints the release name of the build in the product output directory $1
+function read_release_name() {
+    cat "$1/product/etc/build.prop" "$1/system/product/etc/build.prop" \
+        2> /dev/null | read_custom_version "$1"
+}
+
+# Prints the value of the key $2 in the build information of the target files
+# directory $1. Fails when the build information does not contain the key.
+function read_misc_info() {
+    local misc_info="$1/META/misc_info.txt" value
+    value="$(awk -F= -v key="$2" '$1 == key { print substr($0, length(key) + 2); found = 1; exit }
+        END { exit !found }' "$misc_info")" || {
+        echo "$misc_info does not contain $2" >&2
+        return 1
+    }
+    echo "$value"
+}
+
 # Gives the OTA package in the product output directory $1 its release name
 function name_ota_package() {
     local product_out="$1"
-    local product_name="$TARGET_PRODUCT"
-    [ "$TARGET_BUILD_TYPE" = "debug" ] && product_name="${product_name}_debug"
-    local ota_package="${product_out}/${product_name}-ota.zip"
+    local ota_package="${product_out}/$(packaging_name)-ota.zip"
     if [ ! -f "$ota_package" ]; then
         echo "No OTA package found at $ota_package" >&2
         return 1
     fi
 
     local custom_version
-    custom_version=$(cat "$product_out/product/etc/build.prop" \
-        "$product_out/system/product/etc/build.prop" \
-        2> /dev/null | read_custom_version "$product_out") || return $?
+    custom_version=$(read_release_name "$product_out") || return $?
     local named_ota="${product_out}/${custom_version}.zip"
 
     # The hard link gives the package its release name without a copy
