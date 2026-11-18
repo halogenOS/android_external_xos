@@ -1,129 +1,171 @@
 // SPDX-FileCopyrightText: The halogenOS Project
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The delta between a fetched file and our edited copy of it: the runs of our copy that the
-//! fetched file has are copied from it, runs of one repeated byte are filled, and only the other
-//! bytes, our edits, are written out.
+//! The delta between a fetched file and our edited copy of it: the lines of our copy that the
+//! fetched file has and the runs inside changed lines that both share are copied from it, runs of
+//! one repeated byte of ours are filled, and only the other bytes, our edits, are written out.
+
+mod diff;
 
 use std::collections::HashMap;
+use std::mem;
+use std::ops::Range;
 
 use crate::{Base64Bytes, DeltaPiece, DeltaPieces};
+use diff::{Part, diff};
 
-/// A run of our copy that one piece makes: `len` bytes from `start` of our copy.
-#[derive(Clone, Copy)]
-struct Run {
-    start: usize,
-    len: usize,
-    source: RunSource,
-}
+/// The shortest run that the lines of our copy and the fetched file share that is copied: every
+/// line, so that a delta writes out no line of the fetched file.
+const SHORTEST_SHARED_LINES: usize = 1;
 
-/// Where the bytes of a [`Run`] come from.
-#[derive(Clone, Copy)]
-enum RunSource {
-    /// The fetched file has them from `offset` on.
-    Fetched { offset: usize },
-    /// They are all `byte`.
-    Repeated { byte: u8 },
-}
-
-impl Run {
-    fn piece(self) -> DeltaPiece {
-        // `usize` is at most 64 bits wide, so the offsets and lengths always fit.
-        let len = self.len as u64;
-        match self.source {
-            RunSource::Fetched { offset } => DeltaPiece::Copy {
-                offset: offset as u64,
-                len,
-            },
-            RunSource::Repeated { byte } => DeltaPiece::Fill { byte, len },
-        }
-    }
-}
+/// The shortest run inside a group of changed lines that both sides share that is copied. The
+/// length is a choice: both sides share shorter runs by chance, and a copy of each one would split
+/// an edit of ours into many pieces.
+const SHORTEST_SHARED_BYTES: usize = 10;
 
 impl DeltaPieces {
-    /// The pieces that make `edited` from `fetched`. Each run of at least the shortest copy found
-    /// in `fetched` is copied from there: from where the previous copy ended, from as far behind
-    /// that as the bytes since then are long, or from a place of `fetched` that has a window of
-    /// the run, so a changed, an added and a removed part of the file are each followed by a copy
-    /// of the rest. The places of `fetched` are indexed once per window, in windows of half the
-    /// shortest copy, so every run of the shortest copy or longer contains a whole window. A run
-    /// of one repeated byte of at least the shortest fill is filled where no copy is longer.
+    /// The pieces that make `edited` from `fetched`. The lines that both files share are copied.
+    /// In each group of changed lines, the start and the end that both sides share and every
+    /// shared run of at least [`SHORTEST_SHARED_BYTES`] in the middle are copied. Each other line
+    /// of ours that `fetched` has is copied from its first place there. The remaining bytes are
+    /// ours, and a run of one repeated byte of at least the shortest fill among them is filled.
     ///
     /// # Errors
     ///
     /// The error of the JSON writer when it cannot write the pieces.
     pub fn between(fetched: &[u8], edited: &[u8]) -> Result<Self, serde_json::Error> {
-        // Every copy is counted with the largest offset of the file, every fill with the byte of
-        // the longest JSON. `usize` is at most 64 bits wide, so the length always fits.
-        let shortest_copy = shortest_run(|len| DeltaPiece::Copy {
-            offset: fetched.len() as u64,
-            len,
-        })?;
-        let shortest_fill = shortest_run(|len| DeltaPiece::Fill { byte: u8::MAX, len })?;
-        let window = shortest_copy.div_ceil(2);
-        let mut first_places: HashMap<&[u8], usize> = HashMap::new();
-        for (index, chunk) in fetched.chunks_exact(window).enumerate() {
-            let _first_place = first_places.entry(chunk).or_insert(index * window);
+        let fetched_starts = line_starts(fetched);
+        let edited_starts = line_starts(edited);
+        let mut ids = HashMap::new();
+        let fetched_ids = line_ids(fetched, &fetched_starts, &mut ids);
+        let edited_ids = line_ids(edited, &edited_starts, &mut ids);
+        let mut fetched_lines = HashMap::new();
+        for line in fetched_starts.windows(2) {
+            let _first_place = fetched_lines
+                .entry(&fetched[line[0]..line[1]])
+                .or_insert(line[0]);
         }
-        let mut pieces = Vec::new();
-        let mut copied_to = 0;
-        let mut copy_end = 0;
-        let mut literal_start = 0;
-        let mut at = 0;
-        while at < edited.len() {
-            let rest = &edited[at..];
-            let continued = [copied_to, copied_to + at - copy_end].map(|offset| Run {
-                start: at,
-                len: run_len(fetched.get(offset..).unwrap_or_default(), rest),
-                source: RunSource::Fetched { offset },
-            });
-            let indexed = rest
-                .get(..window)
-                .and_then(|window| first_places.get(window).copied())
-                .map(|offset| {
-                    let back = run_len_back(&fetched[..offset], &edited[literal_start..at]);
-                    Run {
-                        start: at - back,
-                        len: back + run_len(&fetched[offset..], rest),
-                        source: RunSource::Fetched {
-                            offset: offset - back,
-                        },
-                    }
-                });
-            let repeated = Run {
-                start: at,
-                len: rest.iter().take_while(|byte| **byte == rest[0]).count(),
-                source: RunSource::Repeated { byte: rest[0] },
-            };
-            // The last of the longest runs wins, so a copy wins over a fill of its length.
-            let longest = [repeated]
-                .into_iter()
-                .chain(continued)
-                .chain(indexed)
-                .filter(|run| {
-                    run.len
-                        >= match run.source {
-                            RunSource::Fetched { .. } => shortest_copy,
-                            RunSource::Repeated { .. } => shortest_fill,
-                        }
-                })
-                .max_by_key(|run| run.len);
-            let Some(run) = longest else {
-                at += 1;
-                continue;
-            };
-            push_literal(&mut pieces, &edited[literal_start..run.start]);
-            pieces.push(run.piece());
-            at = run.start + run.len;
-            literal_start = at;
-            if let RunSource::Fetched { offset } = run.source {
-                copied_to = offset + run.len;
-                copy_end = at;
+        let mut writer = PieceWriter {
+            fetched,
+            fetched_lines,
+            shortest_fill: shortest_run(|len| DeltaPiece::Fill { byte: u8::MAX, len })?,
+            pieces: Vec::new(),
+            ours: Vec::new(),
+        };
+        for part in diff(&fetched_ids, &edited_ids, SHORTEST_SHARED_LINES) {
+            match part {
+                Part::Same { old } => {
+                    writer.copy(fetched_starts[old.start]..fetched_starts[old.end]);
+                }
+                Part::Changed { old, new } => writer.write_changed(
+                    fetched_starts[old.start]..fetched_starts[old.end],
+                    &edited[edited_starts[new.start]..edited_starts[new.end]],
+                ),
             }
         }
-        push_literal(&mut pieces, &edited[literal_start..]);
-        Ok(Self(pieces))
+        Ok(writer.finish())
     }
+}
+
+/// The pieces of our copy, written in its order.
+struct PieceWriter<'a> {
+    fetched: &'a [u8],
+    /// The first place of each line of `fetched`.
+    fetched_lines: HashMap<&'a [u8], usize>,
+    shortest_fill: usize,
+    pieces: Vec<DeltaPiece>,
+    /// Our bytes since the last copy.
+    ours: Vec<u8>,
+}
+
+impl PieceWriter<'_> {
+    /// Copy `range` of the fetched file, as part of the copy before it where that copy ends at the
+    /// start of `range`.
+    fn copy(&mut self, range: Range<usize>) {
+        self.write_out_ours();
+        // `usize` is at most 64 bits wide, so the offsets and lengths always fit.
+        let (start, len) = (range.start as u64, range.len() as u64);
+        match self.pieces.last_mut() {
+            Some(DeltaPiece::Copy {
+                offset,
+                len: copied,
+            }) if *offset + *copied == start => *copied += len,
+            _ => self.pieces.push(DeltaPiece::Copy { offset: start, len }),
+        }
+    }
+
+    /// Write the group of changed lines that replaces `fetched_range` of the fetched file with
+    /// `ours`: copy the bytes that both sides share, and write the others of ours.
+    fn write_changed(&mut self, fetched_range: Range<usize>, ours: &[u8]) {
+        let fetched_start = fetched_range.start;
+        for part in diff(&self.fetched[fetched_range], ours, SHORTEST_SHARED_BYTES) {
+            match part {
+                Part::Same { old } => self.copy(fetched_start + old.start..fetched_start + old.end),
+                Part::Changed { new, .. } => self.write_ours(&ours[new]),
+            }
+        }
+    }
+
+    /// Copy each line of `bytes` that the fetched file has from its first place there, and keep
+    /// the other bytes as ours.
+    fn write_ours(&mut self, bytes: &[u8]) {
+        for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+            match self.fetched_lines.get(line) {
+                Some(&start) => self.copy(start..start + line.len()),
+                None => self.ours.extend_from_slice(line),
+            }
+        }
+    }
+
+    /// Write out our bytes since the last copy: each run of one repeated byte of at least the
+    /// shortest fill as a fill, the other bytes as literals.
+    fn write_out_ours(&mut self) {
+        let ours = mem::take(&mut self.ours);
+        let mut literal = Vec::new();
+        for run in ours.chunk_by(|a, b| a == b) {
+            if run.len() < self.shortest_fill {
+                literal.extend_from_slice(run);
+            } else {
+                push_literal(&mut self.pieces, mem::take(&mut literal));
+                self.pieces.push(DeltaPiece::Fill {
+                    byte: run[0],
+                    // `usize` is at most 64 bits wide, so the length always fits.
+                    len: run.len() as u64,
+                });
+            }
+        }
+        push_literal(&mut self.pieces, literal);
+    }
+
+    fn finish(mut self) -> DeltaPieces {
+        self.write_out_ours();
+        DeltaPieces(self.pieces)
+    }
+}
+
+/// The byte where each line of `file` starts, a line ending after its `\n`, followed by the end
+/// of the file.
+fn line_starts(file: &[u8]) -> Vec<usize> {
+    let ends = file
+        .split_inclusive(|byte| *byte == b'\n')
+        .scan(0, |end, line| {
+            *end += line.len();
+            Some(*end)
+        });
+    std::iter::once(0).chain(ends).collect()
+}
+
+/// The id of each line of `file` that starts at `starts`, the same for the same line in every
+/// file that `ids` numbers.
+fn line_ids<'a>(file: &'a [u8], starts: &[usize], ids: &mut HashMap<&'a [u8], u64>) -> Vec<u64> {
+    starts
+        .windows(2)
+        .map(|line| {
+            // `usize` is at most 64 bits wide, so the count always fits.
+            let next = ids.len() as u64;
+            *ids.entry(&file[line[0]..line[1]]).or_insert(next)
+        })
+        .collect()
 }
 
 /// The shortest run that a delta makes with the piece that `piece_of` gives for a length: the
@@ -158,24 +200,10 @@ fn shortest_run(piece_of: impl Fn(u64) -> DeltaPiece) -> Result<usize, serde_jso
     }
 }
 
-/// The number of bytes at the start of `a` and `b` that are the same.
-fn run_len(a: &[u8], b: &[u8]) -> usize {
-    a.iter().zip(b).take_while(|(x, y)| x == y).count()
-}
-
-/// The number of bytes at the end of `a` and `b` that are the same.
-fn run_len_back(a: &[u8], b: &[u8]) -> usize {
-    a.iter()
-        .rev()
-        .zip(b.iter().rev())
-        .take_while(|(x, y)| x == y)
-        .count()
-}
-
-fn push_literal(pieces: &mut Vec<DeltaPiece>, bytes: &[u8]) {
+fn push_literal(pieces: &mut Vec<DeltaPiece>, bytes: Vec<u8>) {
     if !bytes.is_empty() {
         pieces.push(DeltaPiece::Literal {
-            bytes: Base64Bytes::new(bytes.to_vec()),
+            bytes: Base64Bytes::new(bytes),
         });
     }
 }
@@ -195,8 +223,8 @@ mod tests {
             .collect()
     }
 
-    /// A text file of numbered lines of letters, each longer than the shortest copy and none
-    /// sharing a long run with another.
+    /// A text file of numbered lines of letters, none sharing a run of [`SHORTEST_SHARED_BYTES`]
+    /// with another.
     fn lines(numbers: impl Iterator<Item = u32>) -> Vec<u8> {
         numbers
             .flat_map(|n| {
