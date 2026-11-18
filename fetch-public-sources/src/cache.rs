@@ -53,7 +53,12 @@ impl Cache {
             source,
         };
         fs::create_dir_all(&root).map_err(cache_error)?;
-        fs::write(root.join(SOONG_SKIP_FILE), []).map_err(cache_error)?;
+        // A run that finds every file in place writes nothing, so it also works in a tree that it
+        // can only read.
+        let skip_file = root.join(SOONG_SKIP_FILE);
+        if !skip_file.exists() {
+            fs::write(&skip_file, []).map_err(cache_error)?;
+        }
         Ok(Self { root })
     }
 
