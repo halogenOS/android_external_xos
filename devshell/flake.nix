@@ -228,12 +228,23 @@
           # them when a launcher starts the environment.
           direnvShell =
             let
-              launcher = name: text: pkgs.writeShellApplication { inherit name text; };
+              # direnv sets DIRENV_DIR to "-" followed by the directory of the .envrc that it
+              # loaded, which is the top of the source tree. A launcher started in a directory
+              # below the top finds the flake through it.
+              launcher =
+                name: command:
+                pkgs.writeShellApplication {
+                  inherit name;
+                  text = ''
+                    flake="''${DIRENV_DIR#-}/external/xos/devshell"
+                    ${command}
+                  '';
+                };
             in
             pkgs.mkShell {
               packages = [
-                (launcher "aosp-env" "nix develop ./external/xos/devshell")
-                (launcher "exec-aosp-env" ''nix run ./external/xos/devshell#execShell -- "$@"'')
+                (launcher "aosp-env" ''nix develop "$flake"'')
+                (launcher "exec-aosp-env" ''nix run "$flake#execShell" -- "$@"'')
               ];
             };
           inherit (pkgs)
