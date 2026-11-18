@@ -202,6 +202,14 @@ function lunch_or_fetch_device() {
     fetch-device "${target%%-*}" && eval "lunch ${target//-/ }"
 }
 
+# Places the new and changed files of the public sources of the product that
+# lunch selected, when its device tree is in the tree. Nothing else updates
+# them.
+function place_public_sources_of_product() {
+    fetch-device --if-tracked "$1"
+}
+AFTER_LUNCH_FUNCTIONS+=(place_public_sources_of_product)
+
 # Fails unless KEYS_DIR is unset or contains every key that generateMissingKeys
 # makes
 function check_keys_dir() {
