@@ -27,16 +27,16 @@ pub enum ImageRanges {
 }
 
 /// Where the image of a partition lies in its block.
-struct ImageInBlock<'a> {
+pub(crate) struct ImageInBlock<'a> {
     entry: &'a ArchiveEntry,
     /// The bytes of the block in the archive.
-    packed: Range<u64>,
+    pub(crate) packed: Range<u64>,
     /// The bytes of the image in the decoded block.
-    unpacked: Range<u64>,
+    pub(crate) unpacked: Range<u64>,
     block_unpacked: u64,
     /// The dictionary size of the LZMA2 stream of the block, for a block of
     /// one LZMA2 stream.
-    dictionary: Option<u32>,
+    pub(crate) dictionary: Option<u32>,
 }
 
 impl ImageArchive {
@@ -143,7 +143,7 @@ impl ImageArchive {
         Ok(written)
     }
 
-    fn image_in_block(&self, partition: &str) -> Result<ImageInBlock<'_>, ArchiveError> {
+    pub(crate) fn image_in_block(&self, partition: &str) -> Result<ImageInBlock<'_>, ArchiveError> {
         let (index, block) = self.image_entry(partition)?;
         let archive = &self.archive;
         let map = &archive.stream_map;

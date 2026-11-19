@@ -16,6 +16,10 @@
 //! [`ResetSearch`] reads the block backward to a reset of the dictionary at
 //! or before the image, a [`DecoderStart`], and
 //! [`ImageArchive::extract_image_from`] decodes the image from there.
+//!
+//! [`ImageArchive::image_reader`] and [`ImageArchive::image_reader_from`]
+//! give an [`ImageReader`], which reads an image at any offset and decodes
+//! only from the last reset of the dictionary before each read.
 
 #![forbid(unsafe_code)]
 
@@ -23,6 +27,7 @@ mod chunk_header;
 mod error;
 mod forward_walk;
 mod image_ranges;
+mod image_reader;
 mod joined_parts;
 mod reset_search;
 #[cfg(test)]
@@ -36,6 +41,7 @@ use sevenz_rust2::{Archive, ArchiveEntry, BlockDecoder, Password};
 pub use error::ArchiveError;
 pub use forward_walk::ForwardWalk;
 pub use image_ranges::ImageRanges;
+pub use image_reader::ImageReader;
 pub use reset_search::{DecoderStart, PieceLen, ResetSearch};
 
 use crate::joined_parts::{JoinedParts, PartUnreadable};
