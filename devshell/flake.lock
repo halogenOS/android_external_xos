@@ -3,10 +3,10 @@
     "dist-package-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1794950379,
-        "narHash": "sha256-60bL2Q8aX4+m1STKq6UDTmDnfbZ7nqNBcy9Xg2UtmXM=",
+        "lastModified": 1795066556,
+        "narHash": "sha256-bl5j/KSuqwaZdyu17oxJXA1M9kjRRBc95PLzkxa3+/E=",
         "ref": "XOS-17.0",
-        "rev": "a1648debef8b056103386f173a523554d161cdb7",
+        "rev": "dc757a9222753462afd005b9ada6e658d01d36dd",
         "shallow": true,
         "type": "git",
         "url": "https://git.halogenos.org/halogenOS/android_build_dist-package"
