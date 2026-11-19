@@ -112,14 +112,17 @@ fn fetch_device(request: &FetchRequest) -> Result<(), FetchError> {
         .map(PathBuf::from)
         .ok_or(FetchError::TopNotSet)?;
     let manifest = ManifestSummary::parse(&repo::manifest(&top)?)?;
+    let tracked = device::find_tracked(&manifest.projects, &request.device);
+    if tracked.is_empty() && request.if_tracked {
+        return Ok(());
+    }
     let (server_remote, fetch_url) = manifest
         .remote_of(SERVER_PROJECT_PATH)
         .ok_or(FetchError::ServerProjectMissing)?;
     let forgejo = Forgejo::new(fetch_url)?;
 
-    let device = match device::find_tracked(&manifest.projects, &request.device)[..] {
+    let device = match tracked[..] {
         [tracked] => tracked.clone(),
-        [] if request.if_tracked => return Ok(()),
         [] => find_device_on_server(&forgejo, &request.device, &server_remote)?,
         ref several => {
             return Err(FetchError::SeveralTrackedDevices {
