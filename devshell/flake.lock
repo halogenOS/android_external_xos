@@ -57,7 +57,8 @@
         "dist-package-src": "dist-package-src",
         "kati-src": "kati-src",
         "nixpkgs": "nixpkgs",
-        "siso-src": "siso-src"
+        "siso-src": "siso-src",
+        "web-installer-src": "web-installer-src"
       }
     },
     "siso-src": {
@@ -76,6 +77,22 @@
         "shallow": true,
         "type": "git",
         "url": "https://git.halogenos.org/halogenOS/android_build_siso"
+      }
+    },
+    "web-installer-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795117986,
+        "narHash": "sha256-nan+Iet0AJXa7e1tAyoYDVPbsFW1AfEZm6fJIyN+Uq4=",
+        "owner": "halogenOS",
+        "repo": "web-installer",
+        "rev": "4cc9f70ae102c7700813914e02434b7cc5748171",
+        "type": "github"
+      },
+      "original": {
+        "owner": "halogenOS",
+        "repo": "web-installer",
+        "type": "github"
       }
     }
   },

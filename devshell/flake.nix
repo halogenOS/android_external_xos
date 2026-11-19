@@ -13,6 +13,10 @@
       url = "git+https://git.halogenos.org/halogenOS/android_build_dist-package?ref=XOS-17.0&shallow=1";
       flake = false;
     };
+    web-installer-src = {
+      url = "github:halogenOS/web-installer";
+      flake = false;
+    };
   };
 
   outputs =
@@ -21,6 +25,7 @@
       siso-src,
       kati-src,
       dist-package-src,
+      web-installer-src,
       ...
     }:
     let
@@ -204,6 +209,7 @@
                       FONTCONFIG_FILE = with pkgs; makeFontsConf { fontDirectories = [ roboto ]; };
                       BOOTANIM_PYTHON_ENV = "${bootanimPythonEnv}";
                       DIST_PACKAGE = lib.getExe pkgs.dist-package;
+                      WEB_INSTALLER_FLAKE = "${web-installer-src}";
                     }
                 )
               );
