@@ -39,6 +39,7 @@
             mkdir -p $out/${python3Packages.python.sitePackages}
             cp xos_common.py $out/${python3Packages.python.sitePackages}/
             cp git_credential_prompts.py $out/${python3Packages.python.sitePackages}/
+            cp commit_trailers.py patch_commits.py $out/${python3Packages.python.sitePackages}/
           '';
         };
 
@@ -199,6 +200,8 @@
             mkdir -p $out/${python3Packages.python.sitePackages}
             cp fetch_bulletin.py $out/${python3Packages.python.sitePackages}/
             cp git_lock.py $out/${python3Packages.python.sitePackages}/
+            cp bulletin_history.py bulletin_push.py marker_commits.py onto_target.py pick_results.py pick_simulation.py \
+              $out/${python3Packages.python.sitePackages}/
             cp cherry_pick_bulletin.py $out/bin/${pname}
             chmod +x $out/bin/${pname}
           '';

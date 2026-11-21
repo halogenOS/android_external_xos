@@ -7,125 +7,91 @@ Usage: python fetch_bulletin.py 2025-09-01
 import sys
 import json
 import re
-import os
 import xml.etree.ElementTree as ET
-from urllib.parse import urlparse
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from enum import Enum, auto
+from pathlib import Path
 import requests
 from bs4 import BeautifulSoup
 import git
-import tempfile
-from pathlib import Path
 from rich.console import Console
+from rich.markup import escape
 from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, MofNCompleteColumn, TimeElapsedColumn
 from xos_common import get_android_top
 from git_credential_prompts import switch_off_git_credential_prompts
+from commit_trailers import read_commit_trailers
+from patch_commits import fetch_missing_commits
 
-console = Console()
-
-# Debug flag - set to True to enable debug output
-DEBUG = os.environ.get('DEBUG', 'False').lower() in ('true', '1', 'yes')
-
-def debug_print(message):
-    """Print debug message if DEBUG is enabled."""
-    if DEBUG:
-        console.print(message)
+console = Console(stderr=True)
 
 
-def extract_cherry_picked_commit(line):
-    """Extract commit hash from cherry-picked line."""
-    match = re.search(r'commit:([a-f0-9]{40})', line)
+class TableColumn(Enum):
+    """The columns of a vulnerability table that patches are read from."""
+    VERSIONS = auto()
+    CVE = auto()
+    REFERENCES = auto()
+    TYPE = auto()
+    SEVERITY = auto()
+
+
+@dataclass(frozen=True)
+class CommitLink:
+    """A link of the bulletin to one commit of one repository."""
+    url: str
+    repo_url: str
+    name: str
+    ref: str
+
+
+@dataclass(frozen=True)
+class VulnerabilityRow:
+    """The facts of one row of a vulnerability table, shared by every commit the row links to."""
+    android_versions: tuple[str, ...] | None
+    cve: str | None
+    references: tuple[str, ...]
+    vulnerability_type: str | None
+    severity: str | None
+
+
+@dataclass(frozen=True)
+class BulletinPatch:
+    """One commit the bulletin lists as a fix.
+
+    `android_versions` is None when the bulletin names no version for the patch, as for kernel patches; such a
+    patch applies to every version.
+    """
+    url: str
+    repo_url: str
+    name: str
+    ref: str
+    component: str
+    android_versions: tuple[str, ...] | None
+    cve: str | None
+    references: tuple[str, ...]
+    vulnerability_type: str | None
+    severity: str | None
+
+    def applies_to(self, android_version: str) -> bool:
+        return self.android_versions is None or android_version in self.android_versions
+
+
+@dataclass(frozen=True)
+class PatchLevel:
+    """The patches the bulletin lists under one security patch level."""
+    security_patch_level: str
+    patches: tuple[BulletinPatch, ...]
+
+
+def patches_for_android_version(patch_levels: list[PatchLevel], android_version: str) -> list[BulletinPatch]:
+    return [patch for level in patch_levels for patch in level.patches if patch.applies_to(android_version)]
+
+
+def extract_cherry_picked_commit(message):
+    """Hash of the commit named by a "(cherry picked from commit ...)" line of the message."""
+    match = re.search(r'\(cherry picked from commit ([a-f0-9]{40})\)', message)
     return match.group(1) if match else None
-
-
-def parse_metadata_line(line):
-    """Parse a metadata line in Key: Value format."""
-    if ':' not in line or line.rstrip().endswith(':'):
-        return None, None
-
-    key, value = line.split(':', 1)
-    key = key.strip()
-    value = value.strip()
-
-    # Skip if no whitespace after colon or whitespace before colon
-    if not value or key != key.rstrip():
-        return None, None
-
-    return key, value
-
-
-def collect_multiline_value(lines, start_index, initial_value):
-    """Collect multiline value from continuation lines."""
-    full_value = initial_value
-    i = start_index + 1
-
-    while i < len(lines):
-        next_line = lines[i]
-        # If next line doesn't start at column 0 and doesn't contain ':', it's a continuation
-        if next_line and not next_line[0].isalnum() and ':' not in next_line:
-            full_value += '\n' + next_line.strip()
-            i += 1
-        elif next_line.strip() == '':
-            # Skip empty lines but don't add to value
-            i += 1
-        else:
-            # Next line starts a new key or is not a continuation
-            break
-
-    return full_value, i
-
-
-def add_metadata_value(metadata, key, value):
-    """Add metadata value, handling multiple values for the same key."""
-    if key in metadata:
-        if isinstance(metadata[key], list):
-            metadata[key].append(value)
-        else:
-            metadata[key] = [metadata[key], value]
-    else:
-        # Special handling for Bug entries - always make them arrays for consistency
-        if key == "Bug":
-            metadata[key] = [value]
-        else:
-            metadata[key] = value
-
-
-def parse_commit_message(commit_message):
-    """Parse commit message to extract title and metadata."""
-    lines = commit_message.strip().split('\n')
-
-    if not lines:
-        return "", {}, None
-
-    title = lines[0].strip()
-    metadata = {}
-    cherry_picked_from = None
-
-    i = 1
-    while i < len(lines):
-        line = lines[i].strip()
-
-        # Skip empty lines
-        if not line:
-            i += 1
-            continue
-
-        # Handle cherry-picked lines specially
-        if line.startswith('(cherry picked from'):
-            cherry_picked_from = extract_cherry_picked_commit(line)
-            i += 1
-            continue
-
-        # Look for metadata lines (Key: Value format)
-        key, value = parse_metadata_line(line)
-        if key and value:
-            # Handle multiline values by collecting continuation lines
-            full_value, next_index = collect_multiline_value(lines, i, value)
-            add_metadata_value(metadata, key, full_value)
-            i = next_index
-        else:
-            i += 1
-
-    return title, metadata, cherry_picked_from
 
 
 def extract_repo_name_from_url(repo_url):
@@ -157,136 +123,7 @@ def find_local_repo_path(android_top, repo_name):
     return None
 
 
-def extract_base_repo_url(repo_url):
-    """Extract base repository URL from commit URL."""
-    if '/+/' in repo_url:
-        # Google source format: https://domain/repo/+/commit
-        base_url = repo_url.split('/+/')[0]
-    elif '/-/commit/' in repo_url:
-        # GitLab format: https://domain/repo/-/commit/commit
-        base_url = repo_url.split('/-/commit/')[0]
-    elif '/commit/' in repo_url:
-        # GitHub format: https://domain/repo/commit/commit
-        base_url = repo_url.split('/commit/')[0]
-    else:
-        raise ValueError(f"Unknown URL format: {repo_url}")
-
-    # Add .git if not present
-    if not base_url.endswith('.git'):
-        base_url += '.git'
-
-    return base_url
-
-
-def fetch_commit_from_remote(repo, repo_url, commit_ref, repo_name, progress, commit_task):
-    """Fetch commit from remote repository if not found locally."""
-    try:
-        base_url = extract_base_repo_url(repo_url)
-        repo.git.fetch(base_url, commit_ref)
-        commit = repo.commit(commit_ref)
-        if progress and commit_task:
-            progress.update(commit_task, advance=1.0)
-        return commit
-    except git.exc.GitCommandError as e:
-        error_msg = str(e).split('\n')[0] if '\n' in str(e) else str(e)
-        console.print(f"  [red]✗[/red] {repo_name}:{commit_ref[:8]} ([red]{error_msg}[/red])")
-        debug_print(f"[red]DEBUG: Failed to fetch commit {commit_ref[:8]}: {e}[/red]")
-        if progress and commit_task:
-            progress.update(commit_task, advance=1.0)
-        return None
-
-
-def get_commit_from_repo(repo, commit_ref, repo_url, repo_name, progress, commit_task):
-    """Get commit from repository, fetching from remote if necessary."""
-    # Check if commit exists locally first
-    try:
-        commit = repo.commit(commit_ref)
-        if progress and commit_task:
-            progress.update(commit_task, advance=1.0)
-        return commit
-    except (git.exc.BadName, Exception):
-        # Commit not found locally, fetch it from the original URL
-        return fetch_commit_from_remote(repo, repo_url, commit_ref, repo_name, progress, commit_task)
-
-
-def fetch_commit_info(repo_url, commit_ref, progress_task=None, progress=None):
-    """Fetch commit information from existing repository in Android source tree."""
-    debug_print(f"[magenta]DEBUG: fetch_commit_info called with repo_url={repo_url} commit_ref={commit_ref}[/magenta]")
-
-    try:
-        # Get Android source root
-        android_top = get_android_top()
-        debug_print(f"[magenta]DEBUG: android_top={android_top}[/magenta]")
-
-        # Extract repository name from URL
-        repo_name = extract_repo_name_from_url(repo_url)
-        if not repo_name:
-            debug_print(f"[red]DEBUG: Could not extract repo_name from URL: {repo_url}[/red]")
-            return None
-
-        debug_print(f"[blue]DEBUG: Extracted repo_name: {repo_name}[/blue]")
-
-        commit_task = None
-        if progress and progress_task:
-            # Add a sub-task for commit fetching
-            commit_task = progress.add_task(f"[yellow]├─ Fetching {repo_name}:{commit_ref[:8]}", total=1)
-
-        # Find the local path
-        local_path = find_local_repo_path(android_top, repo_name)
-        if not local_path:
-            debug_print(f"[red]DEBUG: Could not find local_path for repo_name: {repo_name}[/red]")
-            if commit_task:
-                progress.remove_task(commit_task)
-            return None
-
-        debug_print(f"[blue]DEBUG: Found local_path: {local_path}[/blue]")
-
-        repo_full_path = android_top / local_path
-
-        # Check if the repository exists
-        if not repo_full_path.exists() or not (repo_full_path / '.git').exists():
-            if commit_task:
-                progress.remove_task(commit_task)
-            return None
-
-        try:
-            # Open existing repository
-            repo = git.Repo(repo_full_path)
-
-            # Get commit (locally or from remote)
-            commit = get_commit_from_repo(repo, commit_ref, repo_url, repo_name, progress, commit_task)
-            if not commit:
-                if commit_task:
-                    progress.remove_task(commit_task)
-                return None
-
-            title, metadata, cherry_picked_from = parse_commit_message(commit.message)
-
-            if commit_task:
-                progress.remove_task(commit_task)
-
-            result = {
-                "title": title,
-                "metadata": metadata
-            }
-
-            if cherry_picked_from:
-                result["cherry_picked_from"] = cherry_picked_from
-
-            return result
-
-        except Exception as e:
-            debug_print(f"[red]DEBUG: Inner exception in fetch_commit_info: {e}[/red]")
-            if commit_task:
-                progress.remove_task(commit_task)
-            return None
-
-    except Exception as e:
-        debug_print(f"[red]DEBUG: Exception in fetch_commit_info: {e}[/red]")
-        return None
-
-
-def parse_git_url(url, android_versions=None, progress_task=None, progress=None):
+def parse_git_url(url):
     """Parse git URL to extract repo and commit info."""
     # Handle different git URL formats:
     # Google: https://android.googlesource.com/platform/frameworks/base/+/ed39b7c3895c8c63a1ccdbcc9783a2d3ca15127f
@@ -311,30 +148,7 @@ def parse_git_url(url, android_versions=None, progress_task=None, progress=None)
             # Extract repo name from the repo URL path
             repo_path = repo_url.split('/', 3)[-1] if repo_url.count('/') >= 3 else repo_url
 
-            patch_info = {
-                "url": url,
-                "repo": repo_url,
-                "remote": "aosp",
-                "name": repo_path,
-                "ref": commit_ref
-            }
-
-            if android_versions:
-                patch_info["android_versions"] = android_versions
-
-            # Fetch commit information
-            debug_print(f"[blue]DEBUG: About to call fetch_commit_info for {patch_info['repo']} {patch_info['ref'][:8]}[/blue]")
-            commit_info = fetch_commit_info(patch_info["repo"], patch_info["ref"], progress_task, progress)
-            debug_print(f"[blue]DEBUG: fetch_commit_info returned: {commit_info}[/blue]")
-            if commit_info:
-                patch_info["title"] = commit_info["title"]
-                patch_info["metadata"] = commit_info["metadata"]
-                if "cherry_picked_from" in commit_info:
-                    patch_info["cherry_picked_from"] = commit_info["cherry_picked_from"]
-            else:
-                debug_print(f"[red]DEBUG: No commit info returned for {patch_info['ref'][:8]}[/red]")
-
-            return patch_info
+            return CommitLink(url=url, repo_url=repo_url, name=repo_path, ref=commit_ref)
 
     return None
 
@@ -345,15 +159,15 @@ def find_table_column_indices(headers):
     for i, header in enumerate(headers):
         header_lower = header.lower()
         if 'updated aosp versions' in header_lower or 'aosp versions' in header_lower:
-            column_indices['versions'] = i
+            column_indices[TableColumn.VERSIONS] = i
         elif 'cve' in header_lower:
-            column_indices['cve'] = i
+            column_indices[TableColumn.CVE] = i
         elif 'references' in header_lower:
-            column_indices['references'] = i
+            column_indices[TableColumn.REFERENCES] = i
         elif 'type' in header_lower:
-            column_indices['type'] = i
+            column_indices[TableColumn.TYPE] = i
         elif 'severity' in header_lower:
-            column_indices['severity'] = i
+            column_indices[TableColumn.SEVERITY] = i
     return column_indices
 
 
@@ -386,50 +200,24 @@ def clean_reference_text(ref_text):
     return cleaned_refs
 
 
+def read_cell_text(cells, column_indices, column: TableColumn):
+    """Text of the cell in `column`, or None when the table has no such column or the row no such cell."""
+    index = column_indices.get(column)
+    if index is None or index >= len(cells):
+        return None
+    return cells[index].get_text(strip=True) or None
+
+
 def extract_row_information(cells, column_indices):
     """Extract row-level information from table cells."""
-    row_info = {
-        'cve': None,
-        'references': [],
-        'type': None,
-        'severity': None,
-        'android_versions': []
-    }
-
-    # Extract Android versions
-    if 'versions' in column_indices and column_indices['versions'] < len(cells):
-        versions_cell = cells[column_indices['versions']]
-        versions_text = versions_cell.get_text(strip=True)
-        row_info['android_versions'] = parse_android_versions(versions_text)
-
-    # Extract CVE
-    if 'cve' in column_indices and column_indices['cve'] < len(cells):
-        cve_cell = cells[column_indices['cve']]
-        cve_text = cve_cell.get_text(strip=True)
-        if cve_text and cve_text.startswith('CVE-'):
-            row_info['cve'] = cve_text
-
-    # Extract references
-    if 'references' in column_indices and column_indices['references'] < len(cells):
-        ref_cell = cells[column_indices['references']]
-        ref_text = ref_cell.get_text(strip=True)
-        row_info['references'] = clean_reference_text(ref_text)
-
-    # Extract type
-    if 'type' in column_indices and column_indices['type'] < len(cells):
-        type_cell = cells[column_indices['type']]
-        type_text = type_cell.get_text(strip=True)
-        if type_text:
-            row_info['type'] = type_text
-
-    # Extract severity
-    if 'severity' in column_indices and column_indices['severity'] < len(cells):
-        severity_cell = cells[column_indices['severity']]
-        severity_text = severity_cell.get_text(strip=True)
-        if severity_text:
-            row_info['severity'] = severity_text
-
-    return row_info
+    cve = read_cell_text(cells, column_indices, TableColumn.CVE)
+    return VulnerabilityRow(
+        android_versions=tuple(parse_android_versions(read_cell_text(cells, column_indices, TableColumn.VERSIONS))) or None,
+        cve=cve if cve and cve.startswith('CVE-') else None,
+        references=tuple(clean_reference_text(read_cell_text(cells, column_indices, TableColumn.REFERENCES))),
+        vulnerability_type=read_cell_text(cells, column_indices, TableColumn.TYPE),
+        severity=read_cell_text(cells, column_indices, TableColumn.SEVERITY),
+    )
 
 
 def collect_git_links_from_row(cells):
@@ -453,31 +241,23 @@ def collect_git_links_from_row(cells):
     return git_links
 
 
-def create_patch_info(patch_info, row_info, current_component):
-    """Create complete patch info by adding row-level information."""
-    patch_info['component'] = current_component or 'System'
-    patch_info['cve'] = row_info['cve']
-    patch_info['references'] = row_info['references']
-    patch_info['type'] = row_info['type']
-    patch_info['severity'] = row_info['severity']
-
-    # Ensure android_versions is always present, set to null if empty
-    if 'android_versions' not in patch_info:
-        patch_info['android_versions'] = None
-
-    return patch_info
-
-
-def is_duplicate_patch(patch_info, existing_patches):
-    """Check if patch is a duplicate of existing patches."""
-    for existing_patch in existing_patches:
-        if (existing_patch['ref'] == patch_info['ref'] and
-            existing_patch['name'] == patch_info['name']):
-            return True
-    return False
+def create_patch(link, row, current_component):
+    """The bulletin patch of one commit link, with the facts of the row that links to it."""
+    return BulletinPatch(
+        url=link.url,
+        repo_url=link.repo_url,
+        name=link.name,
+        ref=link.ref,
+        component=current_component or 'System',
+        android_versions=row.android_versions,
+        cve=row.cve,
+        references=row.references,
+        vulnerability_type=row.vulnerability_type,
+        severity=row.severity,
+    )
 
 
-def parse_vulnerability_table(table, current_component, progress_task=None, progress=None):
+def parse_vulnerability_table(table, current_component):
     """Parse a vulnerability table to extract patches with Android version information."""
     patches = []
 
@@ -489,28 +269,16 @@ def parse_vulnerability_table(table, current_component, progress_task=None, prog
     headers = [cell.get_text(strip=True) for cell in header_row.find_all(['th', 'td'])]
     column_indices = find_table_column_indices(headers)
 
-    # Process each data row
     for row in table.find_all('tr')[1:]:  # Skip header row
         cells = row.find_all(['td', 'th'])
         if len(cells) < len(headers):
             continue
 
-        # Extract row-level information
         row_info = extract_row_information(cells, column_indices)
-
-        # Collect all git links from this row
-        git_links = collect_git_links_from_row(cells)
-
-        # Process git links to create patch info
-        for href in git_links:
-            patch_info = parse_git_url(href, row_info['android_versions'] if row_info['android_versions'] else None, progress_task, progress)
-            if patch_info:
-                # Add row-level information to patch
-                patch_info = create_patch_info(patch_info, row_info, current_component)
-
-                # Add patches, avoiding duplicates
-                if not is_duplicate_patch(patch_info, patches):
-                    patches.append(patch_info)
+        for href in collect_git_links_from_row(cells):
+            link = parse_git_url(href)
+            if link and not any(patch.ref == link.ref and patch.name == link.name for patch in patches):
+                patches.append(create_patch(link, row_info, current_component))
 
     return patches
 
@@ -545,7 +313,7 @@ def find_patch_level_headings(soup):
     return patch_level_headings
 
 
-def process_patch_level_content(heading, patch_level, patch_level_task, progress):
+def process_patch_level_content(heading, patch_level):
     """Process content for a specific patch level."""
     patch_level_pattern = re.compile(r'(\d{4}-\d{2}-\d{2})\s+security patch level', re.IGNORECASE)
     patches = []
@@ -566,7 +334,7 @@ def process_patch_level_content(heading, patch_level, patch_level_task, progress
 
         # Look for tables containing vulnerability information
         elif current.name == 'table':
-            table_patches = parse_vulnerability_table(current, current_component, patch_level_task, progress)
+            table_patches = parse_vulnerability_table(current, current_component)
             patches.extend(table_patches)
 
         current = current.find_next_sibling()
@@ -603,32 +371,114 @@ def extract_patches(html):
         for heading, patch_level in patch_level_headings:
             progress.update(patch_level_task, description=f"[cyan]Processing {patch_level}")
 
-            patches = process_patch_level_content(heading, patch_level, patch_level_task, progress)
+            patches = process_patch_level_content(heading, patch_level)
 
             if patches:
-                result.append({
-                    "security_patch_level": patch_level,
-                    "patches": patches
-                })
+                result.append(PatchLevel(security_patch_level=patch_level, patches=tuple(patches)))
                 progress.update(patch_level_task, description=f"[green]{patch_level}: {len(patches)} patches extracted")
             else:
                 progress.update(patch_level_task, description=f"[yellow]{patch_level}: No applicable patches")
 
             progress.update(patch_level_task, advance=1)
 
-    total_patches = sum(len(pl.get('patches', [])) for pl in result)
+    total_patches = sum(len(level.patches) for level in result)
     console.print(f"[green]Extracted {total_patches} patches total across {len(result)} patch levels[/green]")
     return result
 
 
-def get_bulletin_patches(date_str):
-    """Get bulletin patches for a given date (YYYY-MM-DD format) - for importing."""
+def get_bulletin_patches(date_str) -> list[PatchLevel]:
+    """The patches of the bulletin of a date (YYYY-MM-DD format), as the bulletin lists them."""
     if not re.match(r'\d{4}-\d{2}-\d{2}', date_str):
         raise ValueError("Date must be in YYYY-MM-DD format")
 
     html = fetch_bulletin(date_str)
     patches = extract_patches(html)
     return patches
+
+
+@dataclass(frozen=True)
+class PatchCommit:
+    """What the commit of a bulletin patch says about itself."""
+    title: str
+    trailers: dict[str, list[str]]
+    cherry_picked_from: str | None
+
+
+def read_repository_commits(android_top: Path, repo_url: str, refs: list[str]):
+    """Read the patch commits of one bulletin repository from its checkout in the tree, fetching the missing ones.
+
+    Returns the commits read, by hash, and the commits that could not be fetched. A repository the tree does not
+    contain gives neither.
+    """
+    repo_name = extract_repo_name_from_url(repo_url)
+    local_path = find_local_repo_path(android_top, repo_name) if repo_name else None
+    if not local_path or not (android_top / local_path / '.git').exists():
+        return {}, []
+
+    repo = git.Repo(android_top / local_path)
+    failures = fetch_missing_commits(repo, repo_url, refs)
+    failed_refs = {failure.ref for failure in failures}
+    fetched = {ref: repo.commit(ref) for ref in refs if ref not in failed_refs}
+    trailers_by_sha = {commit.sha: commit
+                       for commit in read_commit_trailers(repo, [commit.hexsha for commit in fetched.values()])}
+    commits = {ref: PatchCommit(title=commit.summary, trailers=trailers_by_sha[commit.hexsha].trailers,
+                                cherry_picked_from=extract_cherry_picked_commit(commit.message))
+               for ref, commit in fetched.items()}
+    return commits, failures
+
+
+def read_patch_commits(patch_levels: list[PatchLevel]):
+    """Read the commit of every patch, the repositories in parallel.
+
+    Returns the commits read, by repository URL and hash, and the commits that could not be fetched.
+    """
+    refs_by_repo = defaultdict(list)
+    for level in patch_levels:
+        for patch in level.patches:
+            refs_by_repo[patch.repo_url].append(patch.ref)
+
+    android_top = get_android_top()
+    commits = {}
+    failures = []
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(),
+        MofNCompleteColumn(),
+        TimeElapsedColumn(),
+        console=console
+    ) as progress, ThreadPoolExecutor() as pool:
+        repo_task = progress.add_task("[cyan]Reading patch commits", total=len(refs_by_repo))
+        reads = {repo_url: pool.submit(read_repository_commits, android_top, repo_url, list(dict.fromkeys(refs)))
+                 for repo_url, refs in refs_by_repo.items()}
+        for repo_url, read in reads.items():
+            repo_commits, repo_failures = read.result()
+            commits.update({(repo_url, ref): commit for ref, commit in repo_commits.items()})
+            failures.extend(repo_failures)
+            progress.advance(repo_task)
+    return commits, failures
+
+
+def patch_to_json(patch: BulletinPatch, commit: PatchCommit | None):
+    """The JSON object of one patch, with what its commit says when the commit was read."""
+    entry = {
+        "url": patch.url,
+        "repo": patch.repo_url,
+        "name": patch.name,
+        "ref": patch.ref,
+        "android_versions": list(patch.android_versions) if patch.android_versions is not None else None,
+        "component": patch.component,
+        "cve": patch.cve,
+        "references": list(patch.references),
+        "type": patch.vulnerability_type,
+        "severity": patch.severity,
+    }
+    if commit:
+        entry["title"] = commit.title
+        entry["metadata"] = commit.trailers
+        if commit.cherry_picked_from:
+            entry["cherry_picked_from"] = commit.cherry_picked_from
+    return entry
 
 
 def main():
@@ -645,11 +495,20 @@ def main():
         print("Error: Date must be in YYYY-MM-DD format", file=sys.stderr)
         sys.exit(1)
 
-    # Fetch and parse
-    patches = get_bulletin_patches(date_str)
+    patch_levels = get_bulletin_patches(date_str)
+    commits, failures = read_patch_commits(patch_levels)
+    for failure in failures:
+        console.print(f"[red]✗[/red] git fetch {escape(failure.repo_url)} {failure.ref} failed: {escape(failure.git_stderr)}")
 
-    # Output JSON
-    print(json.dumps(patches, indent=2))
+    print(json.dumps([
+        {
+            "security_patch_level": level.security_patch_level,
+            "patches": [patch_to_json(patch, commits.get((patch.repo_url, patch.ref))) for patch in level.patches],
+        }
+        for level in patch_levels
+    ], indent=2))
+    if failures:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

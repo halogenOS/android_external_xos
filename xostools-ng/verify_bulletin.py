@@ -13,7 +13,7 @@ import argparse
 import subprocess
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
-from typing import Optional, List, Tuple, Dict, Any
+from typing import Optional, List, Tuple, Dict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, MofNCompleteColumn, TimeElapsedColumn
 from rich.table import Table
@@ -38,14 +38,14 @@ from xos_common import (
     truncate_project_name,
     build_project_mappings,
     find_matching_projects,
-    filter_patches_by_android_version,
     find_similar_commit_by_message,
     get_project_path
 )
 from git_credential_prompts import switch_off_git_credential_prompts
 
-from fetch_bulletin import get_bulletin_patches
+from fetch_bulletin import BulletinPatch, PatchLevel, get_bulletin_patches, patches_for_android_version
 from git_lock import GitRepoLock
+from patch_commits import fetch_missing_commits
 
 # Global stop event for graceful shutdown
 stop_event = threading.Event()
@@ -66,7 +66,7 @@ signal.signal(signal.SIGINT, signal_handler)
 class VerificationTask:
     """A single verification task."""
     project_mapping: ProjectMapping
-    patch_info: Dict[str, Any]
+    patch_info: BulletinPatch
 
 @dataclass
 class VerificationResult:
@@ -78,7 +78,7 @@ class VerificationResult:
     message: str
     applied_commit: Optional[str] = None  # The actual applied commit if found
     method: Optional[str] = None  # How the patch was found (direct, similar)
-    patch_info: Optional[Dict[str, Any]] = None  # Original patch information including CVE data
+    patch_info: Optional[BulletinPatch] = None
 
 
 def setup_progress_bar(total_tasks: int, console):
@@ -131,8 +131,8 @@ def process_repo_bucket(repo_path, repo_tasks, verifier, progress, verify_task, 
         except Exception as e:
             failed_result = VerificationResult(
                 task.project_mapping.local_path,
-                task.patch_info['ref'],
-                task.patch_info['url'],
+                task.patch_info.ref,
+                task.patch_info.url,
                 False,
                 f"exception: {str(e)}",
                 patch_info=task.patch_info
@@ -193,8 +193,8 @@ def perform_single_verification(task: VerificationTask, verifier: 'BulletinVerif
     """Perform verification for a single patch."""
     mapping = task.project_mapping
     patch_info = task.patch_info
-    patch_ref = patch_info['ref']
-    patch_url = patch_info['url']
+    patch_ref = patch_info.ref
+    patch_url = patch_info.url
 
     project_path = get_android_top() / mapping.local_path
 
@@ -212,6 +212,12 @@ def perform_single_verification(task: VerificationTask, verifier: 'BulletinVerif
 
             # Add/update AOSP remote
             aosp_remote = ensure_aosp_remote(repo, mapping.aosp_name)
+
+            fetch_failures = fetch_missing_commits(repo, patch_info.repo_url, [patch_ref])
+            if fetch_failures:
+                return VerificationResult(mapping.local_path, patch_ref, patch_url, False,
+                                          f"failed to fetch the patch commit: {fetch_failures[0].git_stderr}",
+                                          patch_info=patch_info)
 
             # Get the author date of the original commit for --until optimization
             original_author_date = get_commit_author_date(repo, patch_ref)
@@ -385,10 +391,9 @@ value {{
             # Group patches by CVE information
             cve_info = {}
             for result in verified_patches:
-                patch_info = result.patch_info or {}
-                cve = patch_info.get('cve')
-                severity = patch_info.get('severity', 'Unknown')
-                patch_type = patch_info.get('type', 'Unknown')
+                cve = result.patch_info.cve
+                severity = result.patch_info.severity or 'Unknown'
+                patch_type = result.patch_info.vulnerability_type or 'Unknown'
 
                 if cve and cve.startswith('CVE-'):
                     if cve not in cve_info:
@@ -424,13 +429,13 @@ value {{
         """Run a repo command in the Android tree."""
         return run_repo_command(command, self.top, False)
 
-    def create_verification_tasks(self, bulletin_data: List[Dict], patches: List[Dict], project_mappings: Dict[str, ProjectMapping]) -> List[VerificationTask]:
+    def create_verification_tasks(self, bulletin_data: List[PatchLevel], patches: List[BulletinPatch], project_mappings: Dict[str, ProjectMapping]) -> List[VerificationTask]:
         """Create verification tasks from filtered patches."""
         tasks = []
         unmatched_patches = []
 
         for patch in patches:
-            patch_repo_name = patch.get('name', '')
+            patch_repo_name = patch.name
             matching_projects = find_matching_projects(patch_repo_name, project_mappings)
             if not matching_projects:
                 unmatched_patches.append(patch_repo_name)
@@ -563,7 +568,7 @@ value {{
 
                 # Filter patches for Android version
                 console.print(f"[cyan]Filtering patches for Android {self.android_version} from {bulletin_date}...[/cyan]")
-                patches = filter_patches_by_android_version(bulletin_data, self.android_version)
+                patches = patches_for_android_version(bulletin_data, self.android_version)
                 all_patches.extend(patches)
 
                 if patches:

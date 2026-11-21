@@ -1240,6 +1240,20 @@ def temporary_manifest(top: Path) -> Iterator[Path]:
         yield manifest_path
 
 
+def commit_exists(repo: git.Repo, ref: str) -> bool:
+    """Whether `ref` names a commit the repository has."""
+    try:
+        repo.git.rev_parse('--verify', '--quiet', f'{ref}^{{commit}}')
+        return True
+    except git.exc.GitCommandError:
+        return False
+
+
+def git_error_output(error: git.exc.GitCommandError) -> str:
+    """git's error output. GitPython keeps it only wrapped as "\\n  stderr: '<output>'"."""
+    return error.stderr.strip().removeprefix("stderr: '").removesuffix("'").strip()
+
+
 def truncate_project_name(name: str, max_len: int = 45) -> str:
     """Truncate project name with ellipsis in the middle for table display."""
     if len(name) <= max_len:
@@ -1391,23 +1405,6 @@ def find_matching_projects(patch_repo_name: str, project_mappings: Dict[str, Pro
             continue
 
     return matches
-
-
-def filter_patches_by_android_version(bulletin_data: List[Dict], android_version: str) -> List[Dict]:
-    """Filter patches that apply to the specified Android version."""
-    filtered_patches = []
-
-    for patch_level_data in bulletin_data:
-        for patch in patch_level_data.get('patches', []):
-            android_versions = patch.get('android_versions')
-            if android_versions is None:
-                # No version info, include all patches (e.g., kernel patches)
-                filtered_patches.append(patch)
-            elif isinstance(android_versions, list) and android_version in android_versions:
-                # Version matches
-                filtered_patches.append(patch)
-
-    return filtered_patches
 
 
 def find_similar_commit_by_message(repo: git.Repo, target_commit_ref: str, similarity_threshold: float = 0.9, until_ref: Optional[str] = None) -> Optional[str]:
