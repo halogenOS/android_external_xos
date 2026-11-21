@@ -11,8 +11,8 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::process::ExitStatus;
 
+use blob_fixups::FixupError;
 use byte_delta::DeltaFault;
-use blob_fixups::ElfError;
 use image_archive::ArchiveError;
 
 use crate::declarations::ModuleReference;
@@ -112,7 +112,7 @@ pub(crate) enum FetchError {
     /// A fixup that the declaration of `file` lists cannot be made on its public copy.
     Fixup {
         file: PathBuf,
-        source: ElfError,
+        source: FixupError,
     },
 }
 
@@ -313,10 +313,14 @@ impl fmt::Display for DeclarationError {
                     }
                     PropertyFault::NotFixups => {
                         "is not a list of fixups, each one of replace_needed: [from, to], \
-                         add_needed: library, set_soname: soname and binary_regex_replace: \
-                         [pattern, replacement], with library names that are not empty and \
-                         have no NUL, a pattern of literal ASCII characters, . and a backslash \
-                         before punctuation, and an ASCII replacement without a backslash"
+                         add_needed: library, set_soname: soname, binary_regex_replace: \
+                         [pattern, replacement], regex_replace: [pattern, replacement] and \
+                         add_line_if_missing: line, with library names that are not empty and \
+                         have no NUL, a binary_regex_replace pattern of literal ASCII \
+                         characters, . and a backslash before punctuation, a regex_replace \
+                         pattern that Python reads alike and that matches no empty text, \
+                         replacements without a backslash, and a line that is not empty and \
+                         has no line boundary"
                     }
                 };
                 write!(f, "{file}: the property {property} {fault}")

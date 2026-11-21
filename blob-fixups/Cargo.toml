@@ -10,6 +10,8 @@ license = "GPL-3.0-only"
 
 [workspace.dependencies]
 elf-needed = { path = "../elf-needed" }
+regex-automata = "=0.4.19"
+regex-syntax = "=0.8.12"
 serde = { version = "=1.0.229", features = ["derive"] }
 
 [workspace.lints.rust]
@@ -35,6 +37,8 @@ license.workspace = true
 
 [dependencies]
 elf-needed.workspace = true
+regex-automata.workspace = true
+regex-syntax.workspace = true
 serde.workspace = true
 
 [lints]

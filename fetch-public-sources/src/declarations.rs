@@ -7,8 +7,9 @@
 //! module. A delta file can be the one file of a `filegroup` of another namespace, named
 //! `//<namespace>:<name>`, so the vendor files of a device can keep the deltas of our edits in its
 //! device tree. A declaration lists the fixups that extract-utils makes on a file in `fixups`, in
-//! order, each one of `replace_needed: [from, to]`, `add_needed: library`, `set_soname: soname` and
-//! `binary_regex_replace: [pattern, replacement]`.
+//! order, each one of `replace_needed: [from, to]`, `add_needed: library`, `set_soname: soname`,
+//! `binary_regex_replace: [pattern, replacement]`, `regex_replace: [pattern, replacement]` and
+//! `add_line_if_missing: line`.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashMap};
@@ -18,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use android_bp::{BluePrint, Module, Value};
-use blob_fixups::{Fixup, RegexReplacement};
+use blob_fixups::{Fixup, RegexReplacement, TextRegexReplacement};
 
 use crate::digest::Sha256Digest;
 use crate::error::{DeclarationError, DeclarationFault, PropertyFault};
@@ -534,9 +535,9 @@ impl<'a> Properties<'a> {
     }
 
     /// The fixup that these properties are, `None` where they are not exactly one of
-    /// `replace_needed: [from, to]`, `add_needed: library`, `set_soname: soname` and
-    /// `binary_regex_replace: [pattern, replacement]` with names and a pattern that blob-fixups
-    /// reads.
+    /// `replace_needed: [from, to]`, `add_needed: library`, `set_soname: soname`,
+    /// `binary_regex_replace: [pattern, replacement]`, `regex_replace: [pattern, replacement]` and
+    /// `add_line_if_missing: line` with names, patterns and a line that blob-fixups reads.
     fn fixup(self) -> Option<Fixup> {
         let mut properties = self.0.iter();
         let (Some((edit, value)), None) = (properties.next(), properties.next()) else {
@@ -564,6 +565,17 @@ impl<'a> Properties<'a> {
                 }
                 _ => None,
             },
+            ("regex_replace", Value::Array(texts)) => match texts.as_slice() {
+                [Value::String(pattern), Value::String(replacement)] => {
+                    TextRegexReplacement::new(pattern, replacement)
+                        .ok()
+                        .map(Fixup::RegexReplace)
+                }
+                _ => None,
+            },
+            ("add_line_if_missing", Value::String(line)) => Some(Fixup::AddLineIfMissing {
+                line: line.parse().ok()?,
+            }),
             _ => None,
         }
     }
