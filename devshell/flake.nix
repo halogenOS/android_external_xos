@@ -54,9 +54,32 @@
         });
       };
 
+      # Static glibc and the Go standard library of Nixpkgs keep default data paths in the store as
+      # strings, so a check of the references cannot tell a static binary from a dynamic one. The
+      # program headers can: only a dynamically linked program names an interpreter.
+      requireStaticBinary =
+        drv:
+        drv.overrideAttrs {
+          doInstallCheck = true;
+          installCheckPhase = ''
+            runHook preInstallCheck
+            if $READELF --program-headers --wide $out/bin/${drv.meta.mainProgram} | grep -qE '^\s+INTERP\s'; then
+              echo "${drv.meta.mainProgram} is linked dynamically" >&2
+              exit 1
+            fi
+            runHook postInstallCheck
+          '';
+        };
+
       buildToolsOverlay = final: prev: {
-        siso = final.callPackage ./siso { src = siso-src; };
+        # siso builds without cgo, so only ckati needs a static variant to run on hosts without Nix.
+        siso = requireStaticBinary (final.callPackage ./siso { src = siso-src; });
         kati = final.callPackage ./kati { src = kati-src; };
+        kati-static = requireStaticBinary (
+          final.kati.override {
+            stdenv = final.stdenvAdapters.makeStaticBinaries final.stdenv;
+          }
+        );
         dist-package = final.callPackage ./dist-package.nix { src = dist-package-src; };
         fetch-device = final.callPackage ./rust-tool.nix { name = "fetch-device"; };
         fetch-public-sources = final.callPackage ./rust-tool.nix {
@@ -275,6 +298,9 @@
               pkgs = mkPkgs system;
             in
             (fhs "aauto-env" pkgs { runScript = "zsh"; } [ pkgs.llvmPackages_20.libcxx ]).env;
+        }
+        // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isx86_64) {
+          inherit (pkgs) kati-static;
         }
       );
       devShell = forEachSystem (
