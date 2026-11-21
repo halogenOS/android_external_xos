@@ -630,7 +630,7 @@ pickrange () {
 	git rev-list --reverse --topo-order $1^..$2 | while read rev
 	do
 		echo "$rev"
-	done | xargs git cherry-pick -s
+	done | xargs git cherry-pick
 }
 
 mirrorThisRepo() {
@@ -650,7 +650,7 @@ filterbranch() {
     FILTER_BRANCH_SQUELCH_WARNING=1 git filter-branch --subdirectory-filter $1 $2 -- --all
 }
 
-alias gpick="git cherry-pick -s"
+alias gpick="git cherry-pick"
 
 if [ -f "$(gettop)/ccache.sh" ]; then
     echo "including ccache.sh"
