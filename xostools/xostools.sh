@@ -496,6 +496,24 @@ function splitix_and_trim() {
   echo "$@" | strsplit "$split" $ix | strtrim
 }
 
+# Prints the ref that reporeset resets a repository to, for the manifest remote
+# $1 and revision $2: the remote-tracking branch of a branch, the tag of
+# refs/tags/* and a full commit id as it is. Never a local branch, which holds
+# the unpushed commits.
+function manifest_revision_ref() {
+  case "$2" in
+    refs/tags/*) echo "$2" ;;
+    refs/heads/*) echo "$1/${2#refs/heads/}" ;;
+    *)
+      if [[ "$2" =~ ^[0-9a-f]{40}$ ]]; then
+        echo "$2"
+      else
+        echo "$1/$2"
+      fi
+    ;;
+  esac
+}
+
 # Resets all repositories to their corresponding remote state
 # as defined in the manifest
 function reporeset() {
@@ -505,7 +523,11 @@ function reporeset() {
   fi
   echo 'Resetting source tree back to remote state.' \
        'Any unsaved work will be gone.'
-  cd .repo/manifests && git reset --hard m/${ROM_VERSION}
+  local failed=()
+  if ! { cd .repo/manifests && git reset --hard "m/${ROM_VERSION}"; }; then
+    echo "reporeset could not reset .repo/manifests to m/${ROM_VERSION}" >&2
+    failed+=(.repo/manifests)
+  fi
 
   local TOP="$(gettop)"
 
@@ -538,10 +560,6 @@ EOF
 	then
 		repo_revision=$(repomanifest | xmlstarlet sel -t -v "/manifest/remote[@name='$repo_remote']/@revision" || :)
 	fi
-	short_revision=${repo_revision/refs\/heads\//}
-    short_revision=${repo_revision/refs\/tags\//}
-	repo_url=$(repomanifest | xmlstarlet sel -t -v "/manifest/remote[@name='$repo_remote']/@fetch" || \
-               repomanifest | xmlstarlet sel -t -v "/manifest/default[@remote='$repo_remote']/@fetch")
 	if [ -z "$repo_revision" ]
 	then
 		if [ -z "$ROM_VERSION" ]
@@ -552,21 +570,33 @@ EOF
 		fi
 		repo_revision="$ROM_VERSION"
 	fi
-	local remote="$repo_remote"
-	local revision="$repo_revision"
-	local remote="$remote/"
-    repo_url="$repo_url$reponame"
+    local ref="$(manifest_revision_ref "$repo_remote" "$repo_revision")"
     pushd $TOP/$repodir
-	echo "$repodir: resetting and cleaning up untracked files/folders"
-	git rebase --abort 2> /dev/null > /dev/null || git merge --abort 2> /dev/null > /dev/null || git revert --abort 2> /dev/null > /dev/null || git cherry-pick --abort 2> /dev/null > /dev/null || :
-    git stash >/dev/null 2>/dev/null || : # :D
-    git reset --hard XOS/$(echo $revision | sed -re 's/^refs\/heads\/(.*)$/\1/') 2>/dev/null || git reset --hard $remote$revision 2> /dev/null || ( [ "$repo_name" != "aosp" ] && git reset --hard XOS/$revision ) 2> /dev/null || git reset --hard $revision 2> /dev/null || git reset --hard
-    git clean -fdx || :
+    if ! git rev-parse --verify --quiet "$ref^{commit}" > /dev/null; then
+      echo "reporeset left $repodir unchanged: $ref does not resolve" >&2
+      failed+=("$repodir")
+    else
+      echo "$repodir: resetting and cleaning up untracked files/folders"
+      git rebase --abort 2> /dev/null > /dev/null || git merge --abort 2> /dev/null > /dev/null || git revert --abort 2> /dev/null > /dev/null || git cherry-pick --abort 2> /dev/null > /dev/null || :
+      git stash >/dev/null 2>/dev/null || : # :D
+      if ! git reset --hard "$ref"; then
+        echo "reporeset could not reset $repodir to $ref" >&2
+        failed+=("$repodir")
+      elif ! git clean -fdx; then
+        echo "reporeset could not remove the untracked files of $repodir" >&2
+        failed+=("$repodir")
+      fi
+    fi
     popd
     echo
   done < <(repo list)
 
   unset repomanifest
+  if [ ${#failed[@]} -ne 0 ]; then
+    echo "reporeset failed on these repositories:" >&2
+    printf '  %s\n' "${failed[@]}" >&2
+    return 1
+  fi
 }
 
 function resetmanifest() {
