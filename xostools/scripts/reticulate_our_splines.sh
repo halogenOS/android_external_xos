@@ -16,10 +16,6 @@ if [ -z "$XOS_FORGEJO_URL" ] || [ -z "$XOS_FORGEJO_OWNER" ] || [ -z "$XOS_FORGEJ
   exit 1
 fi
 
-if [ -z "$ROM_REVISION" ]; then
-  ROM_REVISION="$ROM_VERSION"
-fi
-
 has_createxos=true
 if ! type createXos >/dev/null 2>/dev/null; then
   echo -e "\033[1mNote: createXos not found, repositories won't be created if missing! \033[0m"
@@ -95,13 +91,13 @@ for path in ${list[@]}; do
   echo "Revision: $repo_revision ($short_revision)"
 
   if [ -z "$repo_revision" ]; then
-    if [ -z "$ROM_REVISION" ]; then
-      echo -e "\033[1mWarning: unable to determine revision and ROM_REVISION or ROM_VERSION not set, skipping! \033[0m"
+    if [ -z "$ROM_VERSION" ]; then
+      echo -e "\033[1mWarning: unable to determine revision and ROM_VERSION not set, skipping! \033[0m"
       popd
       continue
     else
-      echo -e "\033[1mWarning: unable to determine revision, defaulting to $ROM_REVISION \033[0m"
-      repo_revision="$ROM_REVISION"
+      echo -e "\033[1mWarning: unable to determine revision, defaulting to $ROM_VERSION \033[0m"
+      repo_revision="$ROM_VERSION"
     fi
   fi
 

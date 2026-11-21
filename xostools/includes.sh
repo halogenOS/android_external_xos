@@ -1,5 +1,3 @@
-export ROM_REVISION="XOS-16.2"
-
 # Forgejo service hosting the XOS repositories. Override any of these to point
 # the tools at a different instance, organization or SSH endpoint.
 export XOS_FORGEJO_URL="${XOS_FORGEJO_URL:-https://git.halogenos.org}"

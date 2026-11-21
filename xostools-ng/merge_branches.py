@@ -260,7 +260,7 @@ class BranchMerger:
 
         try:
             # Get ROM revision
-            rom_revision = os.environ.get('ROM_REVISION') or os.environ.get('ROM_VERSION')
+            rom_revision = os.environ.get('ROM_VERSION')
 
             manifest_tree = ET.parse(manifest_path)
             manifest_root = manifest_tree.getroot()

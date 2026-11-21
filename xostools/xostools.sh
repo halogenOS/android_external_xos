@@ -505,7 +505,7 @@ function reporeset() {
   fi
   echo 'Resetting source tree back to remote state.' \
        'Any unsaved work will be gone.'
-  cd .repo/manifests && git reset --hard m/${ROM_REVISION}
+  cd .repo/manifests && git reset --hard m/${ROM_VERSION}
 
   local TOP="$(gettop)"
 
@@ -544,14 +544,13 @@ EOF
                repomanifest | xmlstarlet sel -t -v "/manifest/default[@remote='$repo_remote']/@fetch")
 	if [ -z "$repo_revision" ]
 	then
-		if [ -z "$ROM_REVISION" ]
+		if [ -z "$ROM_VERSION" ]
 		then
-			echo -e "\033[1mWarning: unable to determine revision and ROM_REVISION or ROM_VERSION not set! \033[0m"
-			repo_revision="${ROM_REVISION}"
+			echo -e "\033[1mWarning: unable to determine revision and ROM_VERSION not set! \033[0m"
 		else
-			echo -e "Note: unable to determine revision, defaulting to $ROM_REVISION"
-			repo_revision="$ROM_REVISION"
+			echo -e "Note: unable to determine revision, defaulting to $ROM_VERSION"
 		fi
+		repo_revision="$ROM_VERSION"
 	fi
 	local remote="$repo_remote"
 	local revision="$repo_revision"
@@ -572,8 +571,8 @@ EOF
 
 function resetmanifest() {
   cd $(gettop)/.repo/manifests
-  git fetch origin ${ROM_REVISION} 2>&1 >/dev/null
-  git reset --hard origin/${ROM_REVISION} 2>&1 >/dev/null
+  git fetch origin ${ROM_VERSION} 2>&1 >/dev/null
+  git reset --hard origin/${ROM_VERSION} 2>&1 >/dev/null
   cd $(gettop)
 }
 

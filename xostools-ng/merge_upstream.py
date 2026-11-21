@@ -456,7 +456,7 @@ class UpstreamMerger:
             # Get default remote and revision
             default = root.find('default')
             default_remote = default.get('remote', 'XOS') if default is not None else 'XOS'
-            rom_revision = os.environ['ROM_REVISION']
+            rom_revision = os.environ['ROM_VERSION']
             default_revision = default.get('revision', f'refs/heads/{rom_revision}') if default is not None else f'refs/heads/{rom_revision}'
 
             # Build remotes map

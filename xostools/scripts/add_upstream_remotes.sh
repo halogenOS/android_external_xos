@@ -9,10 +9,6 @@ source build/envsetup.sh
 source external/xos/xostools/disable_git_prompts.sh
 source external/xos/xostools/includes.sh
 
-if [ -z "$ROM_REVISION" ]; then
-  ROM_REVISION="$ROM_VERSION"
-fi
-
 echo "Generating temporary manifest file"
 repo manifest > full-manifest.xml
 echo "Generating repository list"

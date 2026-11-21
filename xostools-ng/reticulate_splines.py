@@ -381,7 +381,7 @@ class SplineReticulator:
 
         try:
             # Get ROM revision
-            rom_revision = os.environ.get('ROM_REVISION') or os.environ.get('ROM_VERSION')
+            rom_revision = os.environ.get('ROM_VERSION')
 
             # Parse XOS snippet to get projects and defaults
             snippet_tree = ET.parse(snippet_path)
@@ -511,7 +511,7 @@ class SplineReticulator:
                 project_info = ProjectInfo(path, name, remote)
                 project_path = self.top / path
 
-                # Skip if revision is empty and ROM_REVISION not set
+                # Skip if revision is empty and ROM_VERSION not set
                 if not revision and not rom_revision:
                     console.print(f"[yellow]Warning: Unable to determine revision for {path}, skipping[/yellow]")
                     continue
