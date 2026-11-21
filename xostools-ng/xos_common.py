@@ -1092,8 +1092,8 @@ def handle_lfs_cleanup(repo_path: Path, dry_run: bool = False) -> Tuple[bool, st
             text=True
         )
 
+        lfs_files = []
         if result.returncode == 0 and result.stdout.strip():
-            lfs_files = []
             for line in result.stdout.strip().split('\n'):
                 parts = line.split()
                 if len(parts) >= 3:
@@ -1276,8 +1276,9 @@ def build_project_mappings(manifest_path: Path) -> Dict[str, ProjectMapping]:
     # Get default remote and revision from manifest
     default = manifest_root.find('default')
     default_remote = default.get('remote', 'XOS') if default is not None else 'XOS'
-    rom_revision = os.environ.get('ROM_REVISION', 'XOS-16.2')
-    default_revision = default.get('revision', f'refs/heads/{rom_revision}') if default is not None else f'refs/heads/{rom_revision}'
+    if default is None or not default.get('revision'):
+        raise ValueError(f"{manifest_path} has no default revision")
+    default_revision = default.get('revision')
 
     # Build remotes map
     remotes = {}
