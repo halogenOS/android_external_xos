@@ -79,9 +79,7 @@ source $(gettop)/external/xos/xostools/xostoolshelp.sh
 
 # Build function
 function build() {
-    buildarg="$1"
-    target="$2"
-    cleanarg="$3 $4"
+    local buildarg="$1" target="$2" cleanarg="$3 $4" module
     module="${cleanarg//noclean/}"
     module="${module// /}"
     cleanarg="${cleanarg/$module/}"
@@ -104,94 +102,100 @@ function build() {
         return $?
     fi
 
-    # Notify that no target device could be found
-    if [ -z "$target" ]; then
-        xostools_build_no_target_device
-    else
-        # Handle the first argument
-        case "$buildarg" in
+    # Handle the first argument
+    case "$buildarg" in
 
-            full | dist | module | mm)
-                if [[ "$buildarg" != "full" && "$buildarg" != "dist" && -z "$module" ]]; then
-                    if [ "$buildarg" = "mm" ]; then
-                        echo "No directory named. \"build full\" makes the package." >&2
-                    else
-                        echo "No module named. \"build full\" makes the package." >&2
-                    fi
-                    return 1
-                fi
-                echob "Starting build..."
-                if [ -n "$module" ]; then
-                    echo "You have decided to build $module"
-                fi
-                lunch_or_fetch_device "$target" || return 1
-                # A named module or directory gets the regular build only. A
-                # product build is the regular build before signing, then the
-                # signing run of the final goals, and a full device build gives
-                # the signed OTA package its release name. A dist build signs
-                # the dist package in the same signing run and prints the
-                # command that tests it in the web installer.
-                local command=m goals=() finish=(print_signed_output)
-                [ "$buildarg" = "mm" ] && command=mmma
-                if [[ -z "$module" && "$target" != *"sdk_phone"* ]]; then
-                    goals=(otapackage)
-                    finish=(name_ota_package)
-                    if [ "$buildarg" = "dist" ]; then
-                        check_web_installer_flake || return $?
-                        goals+=(distpackage)
-                        finish+=(print_installer_test_command)
-                    fi
-                elif [ "$buildarg" = "dist" ]; then
-                    echo "\"build dist\" needs a device product." >&2
-                    return 1
-                fi
-                [ -n "$module" ] || check_keys_dir || return $?
-                # Clean if desired
-                [[ "$cleanarg" == "noclean" ]] || m clean
-                # Now start building
-                if [ -n "$THREAD_COUNT_BUILD_ARG" ]; then
-                    echo "Using $THREAD_COUNT_BUILD threads for build."
+        full | dist | module | mm)
+            if [[ "$buildarg" != "full" && "$buildarg" != "dist" && -z "$module" ]]; then
+                if [ "$buildarg" = "mm" ]; then
+                    echo "No directory named. \"build full\" makes the package." >&2
                 else
-                    echo "Using adaptive job scaling."
+                    echo "No module named. \"build full\" makes the package." >&2
                 fi
-                if [ "$buildarg" != "mm" ] && [[ "$target" == *"sdk_phone"* ]]; then
-                    echob "Building for SDK phone"
+                return 1
+            fi
+            echob "Starting build..."
+            if [ -n "$module" ]; then
+                echo "You have decided to build $module"
+            fi
+            lunch_or_fetch_device "$target" || return 1
+            # A named module or directory gets the regular build only. A
+            # product build is the regular build before signing, then the
+            # signing run of the final goals, and a full device build gives
+            # the signed OTA package its release name. A dist build signs
+            # the dist package in the same signing run and prints the
+            # command that tests it in the web installer.
+            local command=m goals=() finish=(print_signed_output)
+            [ "$buildarg" = "mm" ] && command=mmma
+            if [[ -z "$module" && "$target" != *"sdk_phone"* ]]; then
+                goals=(otapackage)
+                finish=(name_ota_package)
+                if [ "$buildarg" = "dist" ]; then
+                    check_web_installer_flake || return $?
+                    goals+=(distpackage)
+                    finish+=(print_installer_test_command)
                 fi
-                if [ -n "$module" ]; then
-                    make_goal "$command" "$module" || return $?
-                    return 0
+            elif [ "$buildarg" = "dist" ]; then
+                echo "\"build dist\" needs a device product." >&2
+                return 1
+            fi
+            [ -n "$module" ] || check_keys_dir || return $?
+            # Clean if desired
+            [[ "$cleanarg" == "noclean" ]] || m clean || return $?
+            # Now start building
+            if [ -n "$THREAD_COUNT_BUILD_ARG" ]; then
+                echo "Using $THREAD_COUNT_BUILD threads for build."
+            else
+                echo "Using adaptive job scaling."
+            fi
+            if [ "$buildarg" != "mm" ] && [[ "$target" == *"sdk_phone"* ]]; then
+                echob "Building for SDK phone"
+            fi
+            if [ -n "$module" ]; then
+                make_goal "$command" "$module" || return $?
+                return 0
+            fi
+            build_and_sign "$command" "${goals[@]}" || return $?
+            local signed_out step
+            signed_out="$(signed_product_out)" || return $?
+            for step in "${finish[@]}"; do
+                "$step" "$signed_out" || return $?
+            done
+        ;;
+
+        module-list)
+            local modules=() name failed=0
+            cleanarg=""
+            for name in "${@:3}"; do
+                if [ "$name" = "noclean" ]; then
+                    cleanarg=noclean
+                else
+                    modules+=("$name")
                 fi
-                build_and_sign "$command" "${goals[@]}" || return $?
-                local signed_out step
-                signed_out="$(signed_product_out)" || return $?
-                for step in "${finish[@]}"; do
-                    "$step" "$signed_out" || return $?
-                done
-            ;;
+            done
+            if [ ${#modules[@]} -eq 0 ]; then
+                echo "No module named. \"build full\" makes the package." >&2
+                return 1
+            fi
+            echob "Starting batch build..."
+            lunch_or_fetch_device "$target" || return 1
+            [[ "$cleanarg" == "noclean" ]] || m clean || return $?
+            for module in "${modules[@]}"; do
+                echo
+                echob "Building module $module"
+                echo
+                make_goal m "$module" || failed=$?
+            done
+            echob "Finished batch build"
+            return $failed
+        ;;
 
-            module-list)
-                local bm_result
-                echob "Starting batch build..."
-                shift
-                ALL_MODULES_TO_BUILD="$@"
-                [[ "$@" == *"noclean"* ]] || m clean
-                for module in $ALL_MODULES_TO_BUILD; do
-                    [[ "$module" == "noclean" ]] && continue
-                    echo
-                    echob "Building module $module"
-                    echo
-                    build module $TOOL_THIRDARG $module noclean
-                    local bm_result=$?
-                done
-                echob "Finished batch build"
-                [ $bm_result -ne 0 ] && return $bm_result
-            ;;
+        *)
+            echo "Unknown build command \"$buildarg\"." >&2
+            return 1
+        ;;
 
-            # Oops.
-            *) echo "Unknown build command \"$TOOL_SUBARG\"." ;;
-
-        esac
-    fi
+    esac
     return 0
 }
 
@@ -199,6 +203,10 @@ function build() {
 # fetch-device adds its tree and dependencies, and lunch runs again.
 function lunch_or_fetch_device() {
     local target="$1"
+    if [ -z "$target" ]; then
+        xostools_build_no_target_device >&2
+        return 1
+    fi
     eval "lunch ${target//-/ }" && return
     fetch-device "${target%%-*}" && eval "lunch ${target//-/ }"
 }

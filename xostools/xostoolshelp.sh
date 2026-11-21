@@ -20,6 +20,7 @@ function xostools_help_build() {
 
 cat <<EOF
 Usage: build <target> [lunch target] [module] [noclean]
+       build module-list <lunch target> <module>... [noclean]
 
 Targets:
     full        Full ROM: the regular build of the installed files and
@@ -38,7 +39,7 @@ Targets:
     sign        Only the signing run of otapackage (requires lunch)
     module      Build only the named module, without a signing run.
                 Needs a module name and makes no package.
-    module-list Build multiple modules
+    module-list Build each named module, without a signing run.
     mm          Builds using mmma. Useful for frameworks or modules
                 which you want to build using mmma/mmm/. Needs a
                 directory and makes no package.
@@ -57,7 +58,6 @@ directory there. The build system sets that directory in
 SIGNED_PRODUCT_OUT.
 
 noclean: use this option to skip cleaning before building
-         this is not accepted on module-list
 
 You have to specify the lunch target if you haven't lunched yet.
 EOF
