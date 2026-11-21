@@ -44,6 +44,10 @@ generateRefDiff() {
     TOP="$(gettop)" bash -i "$(gettop)/external/xos/xostools/scripts/generate_ref_diff.sh" $@
 }
 
+updateBuildToolPrebuilts() {
+    TOP="$(gettop)" bash -i "$(gettop)/external/xos/xostools/scripts/update_build_tool_prebuilts.sh"
+}
+
 mirrorAll() {
     TOP="$(gettop)" nix run path:"$(gettop)/external/xos/xostools-ng#mirror-all" -- $@
 }
