@@ -6,9 +6,11 @@ import sys
 import signal
 import subprocess
 import threading
+import tempfile
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from pathlib import Path
-from typing import List, Optional, Dict, Sequence, Tuple
+from typing import Iterator, List, Optional, Dict, Sequence, Tuple
 from dataclasses import dataclass
 import git
 import requests
@@ -1219,38 +1221,24 @@ def ensure_aosp_remote(repo: git.Repo, aosp_project_name: str) -> git.Remote:
     aosp_url = get_aosp_remote_url(aosp_project_name)
     return safe_add_or_update_remote(repo, 'aosp', aosp_url)
 
-def generate_manifest(top: Path, dry_run: bool = False) -> Path:
-    """Generate temporary manifest file."""
-    manifest_path = top / "full-manifest.xml"
+class ManifestGenerationError(Exception):
+    """`repo manifest` could not print the manifest of the tree."""
 
-    try:
-        if dry_run:
-            console.print("[blue][DRY RUN] Generating temporary manifest for analysis[/blue]")
+    def __init__(self, repo_stderr: str):
+        super().__init__(f"repo manifest failed: {repo_stderr}")
 
-        result = subprocess.run(
-            ["repo", "manifest"],
-            cwd=top,
-            capture_output=True,
-            text=True,
-            check=True
-        )
 
-        with open(manifest_path, 'w') as f:
-            f.write(result.stdout)
+@contextmanager
+def temporary_manifest(top: Path) -> Iterator[Path]:
+    """Yield the path of the full manifest of the tree, written into a directory of its own that is removed on exit."""
+    manifest = subprocess.run(["repo", "manifest"], cwd=top, capture_output=True, text=True)
+    if manifest.returncode != 0:
+        raise ManifestGenerationError(manifest.stderr.strip())
+    with tempfile.TemporaryDirectory(prefix="xostools-manifest-") as directory:
+        manifest_path = Path(directory) / "full-manifest.xml"
+        manifest_path.write_text(manifest.stdout)
+        yield manifest_path
 
-        return manifest_path
-    except subprocess.CalledProcessError as e:
-        console.print(f"[red]Failed to generate manifest: {e}[/red]")
-        raise
-
-def cleanup_manifest(manifest_path: Path, dry_run: bool = False):
-    """Clean up temporary manifest file."""
-    if not dry_run and manifest_path.exists():
-        try:
-            manifest_path.unlink()
-            console.print("[cyan]Deleted temporary manifest file[/cyan]")
-        except Exception as e:
-            console.print(f"[yellow]Warning: Failed to delete manifest file: {e}[/yellow]")
 
 def truncate_project_name(name: str, max_len: int = 45) -> str:
     """Truncate project name with ellipsis in the middle for table display."""

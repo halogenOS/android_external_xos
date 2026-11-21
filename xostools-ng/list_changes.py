@@ -28,8 +28,7 @@ from xos_common import (
     get_android_top,
     ProjectInfo,
     console,
-    generate_manifest,
-    cleanup_manifest,
+    temporary_manifest,
     truncate_project_name,
 )
 from git_credential_prompts import switch_off_git_credential_prompts
@@ -244,10 +243,9 @@ def main():
     top = get_android_top()
 
     console.print("[cyan]Generating manifest...[/cyan]")
-    manifest_path = generate_manifest(top)
-
-    console.print("[cyan]Parsing projects...[/cyan]")
-    tasks = build_tasks(top, manifest_path)
+    with temporary_manifest(top) as manifest_path:
+        console.print("[cyan]Parsing projects...[/cyan]")
+        tasks = build_tasks(top, manifest_path)
     console.print(f"[cyan]Found {len(tasks)} XOS projects[/cyan]")
 
     if args.kind:
@@ -274,8 +272,6 @@ def main():
                     results.append(DiffResult(task.project.path, task.upstream.kind,
                                              task.upstream.ref, 0, 0, str(e)))
                 display.advance()
-
-    cleanup_manifest(manifest_path)
 
     # Filter and sort
     if not args.all:

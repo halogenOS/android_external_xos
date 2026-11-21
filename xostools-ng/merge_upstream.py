@@ -36,8 +36,7 @@ from xos_common import (
     safe_add_or_update_remote,
     safe_get_remote,
     run_repo_command,
-    generate_manifest,
-    cleanup_manifest,
+    temporary_manifest,
     truncate_project_name,
     forgejo_repo_url
 )
@@ -446,10 +445,6 @@ class UpstreamMerger:
 
         return True
 
-    def generate_manifest(self) -> Path:
-        """Generate temporary manifest file."""
-        return generate_manifest(self.top, self.dry_run)
-
     def parse_projects_with_upstream(self, manifest_path: Path) -> List[MergeTask]:
         """Parse projects with upstream configuration from manifest."""
         tasks = []
@@ -705,10 +700,9 @@ class UpstreamMerger:
         # Generate manifest and parse projects
         try:
             console.print("[cyan]Generating temporary manifest file...[/cyan]")
-            manifest_path = self.generate_manifest()
-
-            console.print("[cyan]Parsing projects with upstream configuration...[/cyan]")
-            tasks = self.parse_projects_with_upstream(manifest_path)
+            with temporary_manifest(self.top) as manifest_path:
+                console.print("[cyan]Parsing projects with upstream configuration...[/cyan]")
+                tasks = self.parse_projects_with_upstream(manifest_path)
 
         except Exception as e:
             console.print(f"[red]Failed to prepare merge tasks: {e}[/red]")
@@ -775,9 +769,6 @@ class UpstreamMerger:
                 console.print("[yellow]Use --push-only flag to push successful merges after fixing failures.[/yellow]")
             else:
                 push_successes, push_failures = self.execute_pushes(successful_merges)
-
-        # Clean up temporary manifest
-        cleanup_manifest(manifest_path, self.dry_run)
 
         # Summary
         console.print("\n" + "=" * 60)

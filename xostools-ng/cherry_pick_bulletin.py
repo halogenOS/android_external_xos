@@ -40,8 +40,7 @@ from xos_common import (
     safe_get_remote,
     ensure_aosp_remote,
     run_repo_command,
-    generate_manifest,
-    cleanup_manifest,
+    temporary_manifest,
     truncate_project_name,
     build_project_mappings,
     find_matching_projects,
@@ -1211,10 +1210,6 @@ class BulletinCherryPicker:
         """Run a repo command in the Android tree."""
         return run_repo_command(command, self.top, self.dry_run)
 
-    def generate_manifest(self) -> Path:
-        """Generate temporary manifest file."""
-        return generate_manifest(self.top, self.dry_run)
-
     def create_cherry_pick_tasks(self, bulletin_data: List[Dict], patches: List[Dict], project_mappings: Dict[str, ProjectMapping]) -> List[CherryPickTask]:
         """Create cherry-pick tasks from filtered patches."""
         tasks = []
@@ -1629,11 +1624,8 @@ class BulletinCherryPicker:
 
         return all_bulletin_data, all_patches
 
-    def prepare_cherry_pick_tasks(self, bulletin_data, patches):
-        """Generate manifest and create cherry-pick tasks."""
-        self.verbose_print("[cyan]Generating temporary manifest file...[/cyan]")
-        manifest_path = self.generate_manifest()
-
+    def prepare_cherry_pick_tasks(self, bulletin_data, patches, manifest_path):
+        """Create cherry-pick tasks."""
         self.verbose_print("[cyan]Building project mappings from manifest...[/cyan]")
         project_mappings = build_project_mappings(manifest_path)
         self.verbose_print(f"[green]Built {len(project_mappings)} project mappings[/green]")
@@ -1649,7 +1641,7 @@ class BulletinCherryPicker:
                 console.print(f"[cyan]Setting up branches in all repositories...[/cyan]")
             self.setup_branches(tasks, project_mappings)
 
-        return manifest_path, tasks
+        return tasks
 
     def execute_cherry_picks_or_push_only(self, tasks):
         """Execute cherry-picks or handle push-only mode."""
@@ -1726,17 +1718,17 @@ class BulletinCherryPicker:
             console.print(f"[red]Failed to fetch bulletin data: {e}[/red]")
             return 1
 
-        try:
-            manifest_path, tasks = self.prepare_cherry_pick_tasks(bulletin_data, patches)
-        except Exception as e:
-            console.print(f"[red]Failed to prepare cherry-pick tasks: {e}[/red]")
-            return 1
+        with temporary_manifest(self.top) as manifest_path:
+            try:
+                tasks = self.prepare_cherry_pick_tasks(bulletin_data, patches, manifest_path)
+            except Exception as e:
+                console.print(f"[red]Failed to prepare cherry-pick tasks: {e}[/red]")
+                return 1
 
-        successful_picks, failed_picks = self.execute_cherry_picks_or_push_only(tasks)
-        self.display_cherry_pick_results(successful_picks, failed_picks)
+            successful_picks, failed_picks = self.execute_cherry_picks_or_push_only(tasks)
+            self.display_cherry_pick_results(successful_picks, failed_picks)
 
-        push_successes, push_failures = self.handle_pushes(successful_picks, manifest_path)
-        cleanup_manifest(manifest_path, self.dry_run)
+            push_successes, push_failures = self.handle_pushes(successful_picks, manifest_path)
 
         self.print_summary(successful_picks, failed_picks, push_successes, push_failures, tasks)
 

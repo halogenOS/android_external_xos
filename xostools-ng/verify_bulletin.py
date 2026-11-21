@@ -13,7 +13,6 @@ import argparse
 import subprocess
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
-from pathlib import Path
 from typing import Optional, List, Tuple, Dict, Any
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, MofNCompleteColumn, TimeElapsedColumn
@@ -35,8 +34,7 @@ from xos_common import (
     safe_get_remote,
     ensure_aosp_remote,
     run_repo_command,
-    generate_manifest,
-    cleanup_manifest,
+    temporary_manifest,
     truncate_project_name,
     build_project_mappings,
     find_matching_projects,
@@ -426,10 +424,6 @@ value {{
         """Run a repo command in the Android tree."""
         return run_repo_command(command, self.top, False)
 
-    def generate_manifest(self) -> Path:
-        """Generate temporary manifest file."""
-        return generate_manifest(self.top, False)
-
     def create_verification_tasks(self, bulletin_data: List[Dict], patches: List[Dict], project_mappings: Dict[str, ProjectMapping]) -> List[VerificationTask]:
         """Create verification tasks from filtered patches."""
         tasks = []
@@ -596,10 +590,9 @@ value {{
         # Generate manifest and parse projects
         try:
             self.verbose_print("[cyan]Generating temporary manifest file...[/cyan]")
-            manifest_path = self.generate_manifest()
-
-            self.verbose_print("[cyan]Building project mappings from manifest...[/cyan]")
-            project_mappings = build_project_mappings(manifest_path)
+            with temporary_manifest(self.top) as manifest_path:
+                self.verbose_print("[cyan]Building project mappings from manifest...[/cyan]")
+                project_mappings = build_project_mappings(manifest_path)
             self.verbose_print(f"[green]Built {len(project_mappings)} project mappings[/green]")
 
             self.verbose_print("[cyan]Creating verification tasks...[/cyan]")
@@ -615,9 +608,6 @@ value {{
 
         # Display results
         self.display_verification_results(verified_patches, unverified_patches)
-
-        # Clean up temporary manifest
-        cleanup_manifest(manifest_path, False)
 
         # Summary
         console.print("\n" + "=" * 60)

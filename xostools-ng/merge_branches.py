@@ -29,8 +29,7 @@ from xos_common import (
     ProjectInfo,
     console,
     safe_add_or_update_remote,
-    generate_manifest,
-    cleanup_manifest,
+    temporary_manifest,
     truncate_project_name,
     track_project_in_xos,
     find_project_in_default_manifest,
@@ -254,10 +253,6 @@ class BranchMerger:
         self.max_workers = max_workers
         self.single_path = single_path
         self.top = get_android_top()
-
-    def generate_manifest(self) -> Path:
-        """Generate temporary manifest file."""
-        return generate_manifest(self.top, self.dry_run)
 
     def parse_merge_tasks(self, manifest_path: Path) -> List[MergeTask]:
         """Parse all projects and create merge tasks."""
@@ -581,10 +576,9 @@ class BranchMerger:
         """Main execution flow."""
         try:
             console.print("[cyan]Generating temporary manifest file...[/cyan]")
-            manifest_path = self.generate_manifest()
-
-            console.print("[cyan]Parsing projects for branch merging...[/cyan]")
-            tasks = self.parse_merge_tasks(manifest_path)
+            with temporary_manifest(self.top) as manifest_path:
+                console.print("[cyan]Parsing projects for branch merging...[/cyan]")
+                tasks = self.parse_merge_tasks(manifest_path)
 
         except Exception as e:
             console.print(f"[red]Failed to prepare merge tasks: {e}[/red]")
@@ -595,9 +589,6 @@ class BranchMerger:
 
         # Display results in table format
         self.display_merge_results(successful_results, failed_results)
-
-        # Clean up temporary manifest
-        cleanup_manifest(manifest_path, self.dry_run)
 
         # Check for projects that need tracking
         needs_tracking = []
