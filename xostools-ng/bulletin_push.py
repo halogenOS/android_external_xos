@@ -12,10 +12,11 @@ from rich.markup import escape
 from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, MofNCompleteColumn, TimeElapsedColumn
 
 from xos_common import (
+    ForgejoError,
     ManifestParser,
-    check_if_xos_repo_exists,
     console,
     create_xos_repo,
+    forgejo_client,
     get_project_path,
     safe_add_or_update_remote,
     truncate_project_name,
@@ -55,16 +56,17 @@ class BranchPusher:
         self.top = top
         self.max_workers = max_workers
         self.xos_remote_url = xos_remote_url
+        self.forgejo = forgejo_client()
 
     def ensure_remote_repository_exists(self, target: PushTarget) -> bool:
         """Create the repository on the XOS remote if it does not exist."""
         if not self.xos_remote_url:
             return True
         repo_name = get_project_path(target.project_path)
-        if check_if_xos_repo_exists(f"{self.xos_remote_url}/{repo_name}", self.top / target.project_path):
+        if self.forgejo.repository_exists(repo_name):
             return True
         console.print(f"[yellow]Repository {repo_name} does not exist, creating...[/yellow]")
-        if not create_xos_repo(repo_name):
+        if not create_xos_repo(self.forgejo, repo_name):
             return False
         console.print(f"[green]✓[/green] Created repository {repo_name}")
         return True
@@ -113,7 +115,7 @@ class BranchPusher:
                 if line.strip() and ('Enumerating' in line or 'Counting' in line or 'Writing' in line or 'Total' in line):
                     console.print(f"    [dim]{target.project_path}:[/dim] {escape(line)}")
             return None
-        except (git.exc.GitCommandError, ValueError) as error:
+        except (git.exc.GitCommandError, ValueError, ForgejoError) as error:
             console.print(f"[red]✗[/red] {target.project_path}: Push failed: {escape(str(error))}")
             return PushFailure(target.project_path, str(error))
         finally:

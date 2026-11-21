@@ -19,9 +19,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, MofNCompleteColumn, TimeElapsedColumn, TaskID
 from rich.table import Table
 from dataclasses import dataclass
+from enum import Enum, auto
 from typing import Callable
 import threading
 import git
+from rich.markup import escape
 
 # Type alias for status update callback
 # The callback takes (status: str, persistent: bool, advance: int, add_steps: int)
@@ -33,6 +35,7 @@ StatusCallback = Callable[[str, bool, int, int], None]
 from xos_common import (
     ManifestParser,
     GitOperations,
+    branch_exists_locally,
     get_android_top,
     ProjectInfo,
     console,
@@ -40,6 +43,9 @@ from xos_common import (
     safe_add_or_update_remote,
     truncate_project_name,
     create_xos,
+    forgejo_client,
+    ForgejoClient,
+    ForgejoError,
     forgejo_repo_url,
     forgejo_repo_ssh_url
 )
@@ -82,10 +88,31 @@ class SplineResult:
     created_repo: bool = False
     had_lfs: bool = False
 
+class XosBranchState(Enum):
+    """What the XOS Forgejo server holds for the target branch of a project."""
+    NO_REPOSITORY = auto()
+    NO_BRANCH = auto()
+    BRANCH_PRESENT = auto()
+
+
+def read_xos_branch_state(forgejo: ForgejoClient,
+                          task: SplineTask) -> XosBranchState:
+    """Ask Forgejo for the repository and its target branch.
+
+    Raises ForgejoError when Forgejo cannot tell.
+    """
+    if not forgejo.repository_exists(task.project.name):
+        return XosBranchState.NO_REPOSITORY
+    if not forgejo.branch_exists(task.project.name, task.target_branch):
+        return XosBranchState.NO_BRANCH
+    return XosBranchState.BRANCH_PRESENT
+
+
 # LFS cleanup function is now imported from xos_common
 
 def perform_single_reticulation(
     task: SplineTask,
+    forgejo: ForgejoClient,
     dry_run: bool,
     use_create_xos: bool,
     status_callback: Optional[StatusCallback] = None
@@ -109,6 +136,32 @@ def perform_single_reticulation(
             console.print(f"[cyan]{project_name}:[/cyan] {status}")
 
     try:
+        # Only a 404 from Forgejo marks the repository or the branch as
+        # missing; any other failure ends this project before its checkout
+        # changes.
+        update_status("Checking the XOS repository", add_steps=1)
+        try:
+            xos_branch_state = read_xos_branch_state(forgejo, task)
+        except ForgejoError as error:
+            message = (f"could not read {task.project.name} on Forgejo "
+                       f"({error}); rerun with --single {project_name} "
+                       "once Forgejo answers")
+            update_status(f"[red]{escape(message)}[/red]",
+                          persistent=True, advance=1)
+            return SplineResult(project_name, False, message)
+        is_new_repository = xos_branch_state is XosBranchState.NO_REPOSITORY
+        update_status("Checked (new repo)" if is_new_repository else "Checked",
+                      advance=1)
+        if xos_branch_state is XosBranchState.BRANCH_PRESENT:
+            update_status(f"[blue]Skipped - {task.target_branch} already "
+                          "exists[/blue]", persistent=True)
+            return SplineResult(
+                project_name,
+                True,
+                f"ref {task.target_branch} already exists",
+                was_skipped=True
+            )
+
         if dry_run:
             # In dry-run mode, analyze what would be done without making changes
             notes = []
@@ -125,21 +178,7 @@ def perform_single_reticulation(
                 try:
                     repo = git.Repo(project_path)
 
-                    # Check if XOS remote exists
-                    if 'XOS' in [remote.name for remote in repo.remotes]:
-                        xos_remote = repo.remote('XOS')
-                        # Try to check if branch exists (read-only operation)
-                        try:
-                            if task.target_branch in [ref.name.split('/')[-1] for ref in xos_remote.refs]:
-                                return SplineResult(
-                                    project_name,
-                                    True,
-                                    f"ref {task.target_branch} already exists",
-                                    was_skipped=True
-                                )
-                        except (git.exc.GitCommandError, AttributeError):
-                            pass  # Can't check remote refs in dry-run
-                    else:
+                    if 'XOS' not in [remote.name for remote in repo.remotes]:
                         notes.append("would add XOS remote")
 
                     # Check if upstream remote exists
@@ -166,8 +205,8 @@ def perform_single_reticulation(
 
             notes.append("would fetch upstream")
             notes.append("would checkout branch")
-            if use_create_xos:
-                notes.append("would create repo if needed")
+            if use_create_xos and is_new_repository:
+                notes.append("would create repo")
             notes.append("would push to XOS")
 
             note_str = f" ({', '.join(notes)})" if notes else ""
@@ -200,28 +239,9 @@ def perform_single_reticulation(
         xos_url = forgejo_repo_url(task.project.name)
         xos_push_url = forgejo_repo_ssh_url(task.project.name)
 
-        xos_remote = safe_add_or_update_remote(repo, 'XOS', xos_url)
+        safe_add_or_update_remote(repo, 'XOS', xos_url)
         # Set push URL using git command directly
         repo.git.remote('set-url', '--push', 'XOS', xos_push_url)
-
-        # Check if target branch already exists on remote
-        xos_repo_exists = False
-        try:
-            update_status("Checking if branch exists", add_steps=1)
-            xos_remote.fetch()
-            xos_repo_exists = True
-            update_status("Checked", advance=1)
-            if task.target_branch in [ref.name.split('/')[-1] for ref in xos_remote.refs]:
-                update_status(f"[blue]Skipped - {task.target_branch} already exists[/blue]", persistent=True)
-                return SplineResult(
-                    project_name,
-                    True,
-                    f"ref {task.target_branch} already exists",
-                    was_skipped=True
-                )
-        except git.exc.GitCommandError:
-            # Remote might not exist yet, continue
-            update_status("Checked (new repo)", advance=1)
 
         # Unshallow BEFORE fetching from upstream - shallow repos hang when fetching new remotes.
         # The missing history comes from the remotes the checkout was cloned from; XOS has none
@@ -246,37 +266,36 @@ def perform_single_reticulation(
             update_status(f"[yellow]Failed to fetch upstream: {e}[/yellow]", persistent=True, advance=1)
             return SplineResult(project_name, False, "upstream fetch failed", was_skipped=True)
 
-        # Fetch from XOS (may fail if repo doesn't exist)
-        if not xos_repo_exists:
-            try:
-                update_status("Fetching XOS remote", add_steps=1)
-                xos_remote.fetch()
-                xos_repo_exists = True
-                update_status("Fetched XOS", advance=1)
-            except git.exc.GitCommandError as e:
-                update_status("[dim]XOS repo doesn't exist yet (will be created)[/dim]", persistent=True, advance=1)
+        upstream_ref = (task.upstream_rev if task.is_tag_or_commit
+                        else f"upstream/{task.upstream_rev}")
 
-        # Checkout the upstream revision to target branch
-        update_status(f"Checking out {task.upstream_rev} → {task.target_branch}", add_steps=1)
+        # checkout -B moves an existing local target branch to the upstream
+        # revision, which drops every local commit the upstream revision does
+        # not contain.
+        local_branch = f"refs/heads/{task.target_branch}"
+        if (branch_exists_locally(project_path, task.target_branch)
+                and not GitOperations.is_ancestor(
+                    project_path, local_branch, upstream_ref)):
+            message = (f"local {task.target_branch} has commits that are not "
+                       f"in {upstream_ref}; push them or move them to another "
+                       f"branch, then rerun with --single {project_name}")
+            update_status(f"[red]{escape(message)}[/red]", persistent=True)
+            return SplineResult(project_name, False, message)
 
-        if task.is_tag_or_commit:
-            # Direct checkout of the tag or commit
-            repo.git.checkout(task.upstream_rev, B=task.target_branch)
-        else:
-            # Checkout upstream branch
-            upstream_ref = f"upstream/{task.upstream_rev}"
-            repo.git.checkout(upstream_ref, B=task.target_branch)
-        update_status("Checked out", advance=1)
-
-        # Create repository if needed (only for new repos)
+        # Create the repository before the checkout, so a failed creation
+        # leaves the checkout as it was
         created_repo = False
-        if use_create_xos and not xos_repo_exists:
+        if use_create_xos and is_new_repository:
             update_status("Creating repository (new repo)", add_steps=1)
-            created_repo = create_xos(task.project.name)
+            created_repo = create_xos(forgejo, task.project.name)
             if not created_repo:
                 update_status("[yellow]Skipping - repository creation failed[/yellow]", persistent=True, advance=1)
                 return SplineResult(project_name, False, "repository creation failed", was_skipped=True)
             update_status("Created repo", advance=1)
+
+        update_status(f"Checking out {task.upstream_rev} → {task.target_branch}", add_steps=1)
+        repo.git.checkout(upstream_ref, B=task.target_branch)
+        update_status("Checked out", advance=1)
 
         # Handle LFS cleanup if needed
         had_lfs = False
@@ -343,6 +362,7 @@ class SplineReticulator:
 
         # Check if create_xos can be used (tokens available)
         self.use_create_xos = True
+        self.forgejo = forgejo_client()
 
     def get_xos_snippet_path(self) -> Path:
         """Get path to XOS.xml snippet."""
@@ -681,6 +701,7 @@ class SplineReticulator:
                     # Run the actual reticulation
                     result = perform_single_reticulation(
                         spline_task,
+                        self.forgejo,
                         self.dry_run,
                         self.use_create_xos,
                         status_callback
@@ -732,6 +753,15 @@ class SplineReticulator:
 
     def run(self):
         """Main execution flow."""
+        # Forgejo answers a request without access to a private repository
+        # with 404, the same answer as for a missing one, so without a token
+        # every private repository would read as new.
+        if not self.forgejo.token:
+            console.print("[red]No Forgejo token found. Set "
+                          "XOS_FORGEJO_TOKEN or write the token to "
+                          "~/.creds/xos_forgejo_token, then run again.[/red]")
+            return 1
+
         try:
             console.print("[cyan]Parsing projects for spline reticulation...[/cyan]")
             tasks = self.parse_spline_tasks()

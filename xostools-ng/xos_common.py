@@ -2,6 +2,7 @@
 
 import math
 import os
+import random
 import sys
 import signal
 import subprocess
@@ -58,6 +59,11 @@ def _forgejo_timeout_from_environment() -> float:
 
 FORGEJO_TIMEOUT = _forgejo_timeout_from_environment()
 
+# Product choice: three tries with jittered exponential backoff ride out a
+# short server restart or network drop without holding a run for long, the
+# same number of tries the mirror tools give a Git transfer.
+FORGEJO_LOOKUP_ATTEMPTS = 3
+
 
 def forgejo_repo_url(repo_name: str, owner: Optional[str] = None,
                      base_url: Optional[str] = None) -> str:
@@ -100,6 +106,14 @@ class ForgejoError(RuntimeError):
         self.status_code = status_code
         self.method = method
         self.path = path
+
+    @property
+    def is_transient(self) -> bool:
+        """Whether the same request may succeed later.
+
+        True when the transport failed or the server answered 5xx.
+        """
+        return self.status_code is None or self.status_code >= 500
 
 
 class ForgejoClient:
@@ -260,15 +274,31 @@ class ForgejoClient:
             f"repos/{self._segment(owner or FORGEJO_OWNER)}/{self._segment(name)}"
         )
 
+    def _lookup_resource(self, path: str) -> bool:
+        """GET path once: True on 200, False on 404, raise otherwise."""
+        response = self.request('GET', path, expected=(200, 404))
+        return response.status_code == 200
+
+    def _resource_exists(self, path: str) -> bool:
+        """Whether path exists, retrying transient failures.
+
+        A GET is safe to repeat.
+        """
+        for attempt in range(1, FORGEJO_LOOKUP_ATTEMPTS):
+            try:
+                return self._lookup_resource(path)
+            except ForgejoError as error:
+                if not error.is_transient:
+                    raise
+            time.sleep(random.uniform(0, 2 ** attempt))
+        return self._lookup_resource(path)
+
     def repository_exists(self, name: str, owner: Optional[str] = None) -> bool:
         """Whether a repository is already present."""
-        try:
-            self.get_repository(name, owner)
-            return True
-        except ForgejoError as error:
-            if error.status_code == 404:
-                return False
-            raise
+        return self._resource_exists(
+            f"repos/{self._segment(owner or FORGEJO_OWNER)}/"
+            f"{self._segment(name)}"
+        )
 
     def create_repository(self, name: str, owner: Optional[str] = None,
                           private: bool = False, auto_init: bool = False,
@@ -299,6 +329,18 @@ class ForgejoClient:
         """Return every branch of a repository."""
         return self.paginate(
             f"repos/{self._segment(owner or FORGEJO_OWNER)}/{self._segment(name)}/branches"
+        )
+
+    def branch_exists(self, name: str, branch: str,
+                      owner: Optional[str] = None) -> bool:
+        """Whether a branch is present in an existing repository.
+
+        Forgejo answers 404 for both a missing branch and a missing
+        repository.
+        """
+        return self._resource_exists(
+            f"repos/{self._segment(owner or FORGEJO_OWNER)}/"
+            f"{self._segment(name)}/branches/{self._segment(branch)}"
         )
 
     def list_tags(self, name: str, owner: Optional[str] = None) -> List[Dict]:
@@ -997,26 +1039,12 @@ def create_github_repo(repo_name: str, github_token: str,
             print(f"Failed to create GitHub repository {repo_name}: {e}")
         return False
 
-def check_if_xos_repo_exists(repo_url: str, repo_path: Path) -> bool:
-    """Check if XOS repository exists using git ls-remote."""
-    try:
-        repo = git.Repo(repo_path)
-        repo.git.ls_remote(repo_url)
-        return True
-    except git.exc.GitCommandError:
-        return False
-    except Exception as e:
-        console.print(f"[yellow]Error checking repository existence: {e}[/yellow]")
-        return False
-
-def create_xos_repo(repo_name: str) -> bool:
+def create_xos_repo(client: ForgejoClient, repo_name: str) -> bool:
     """Create a XOS repository on the Forgejo server using the API."""
-    token = get_forgejo_token()
-    if not token:
+    if not client.token:
         console.print("[yellow]Warning: No Forgejo token found, cannot create repository[/yellow]")
         return False
 
-    client = ForgejoClient(token=token)
     try:
         client.create_repository(repo_name, private=False)
         console.print(f"[green]Created Forgejo repository: {repo_name}[/green]")
@@ -1032,7 +1060,7 @@ def create_xos_repo(repo_name: str) -> bool:
         console.print(f"[red]Failed to create Forgejo repository {repo_name}: {e}[/red]")
         return False
 
-def create_xos(repo_name: str) -> bool:
+def create_xos(client: ForgejoClient, repo_name: str) -> bool:
     """
     Create the XOS repository on Forgejo, and best-effort on GitHub.
 
@@ -1040,7 +1068,7 @@ def create_xos(repo_name: str) -> bool:
     Forgejo is the push target, so a GitHub-only success must not let a
     caller continue into a push that cannot succeed.
     """
-    forgejo_ok = create_xos_repo(repo_name)
+    forgejo_ok = create_xos_repo(client, repo_name)
 
     # GitHub mirror is best-effort and does not gate the reticulation.
     github_token = get_github_token()
