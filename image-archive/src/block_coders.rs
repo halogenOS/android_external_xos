@@ -72,14 +72,22 @@ enum BcjArchitecture {
 
 impl BlockCoders {
     /// The coders of `block`, or the first of its coders that the reader
-    /// cannot decode.
+    /// cannot decode. Every coder is read, since the chain from the first
+    /// packed stream does not reach a coder of several inputs, such as BCJ2,
+    /// in every block.
     pub(crate) fn read(block: &Block) -> Result<Self, &Coder> {
-        let coders: Vec<_> = block
-            .ordered_coder_iter()
+        let coders = block
+            .coders
+            .iter()
+            .enumerate()
             .map(|(index, coder)| {
                 BlockCoder::read(coder, block.get_unpack_size_at_index(index)).ok_or(coder)
             })
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?;
+        let coders: Vec<_> = block
+            .ordered_coder_iter()
+            .map(|(index, _)| coders[index])
+            .collect();
         let decoding = match coders.as_slice() {
             [BlockCoder::Lzma2 { .. }] => BlockDecoding::Lzma2Resets,
             coders if coders.iter().all(|coder| matches!(coder, BlockCoder::Copy)) => {
