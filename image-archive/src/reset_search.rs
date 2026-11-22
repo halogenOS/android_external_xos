@@ -36,10 +36,6 @@ pub struct DecoderStart {
     pub(crate) packed: u64,
     /// The unpacked offset of the chunk in its block.
     pub(crate) unpacked: u64,
-    /// The end of the block in the archive.
-    pub(crate) block_end: u64,
-    /// The dictionary size of the stream.
-    pub(crate) dictionary: u32,
 }
 
 /// The search for a [`DecoderStart`] at or before an image that ends with
@@ -49,7 +45,6 @@ pub struct ResetSearch {
     block: Range<u64>,
     block_unpacked: u64,
     image_start: u64,
-    dictionary: u32,
     /// The first byte read so far. The next piece ends here.
     read_from: u64,
     /// The bytes from `read_from` on, at most one chunk span, which the
@@ -65,14 +60,13 @@ pub struct ResetSearch {
 
 impl ResetSearch {
     /// The search in `block`, the bytes of the block in the archive, which
-    /// decodes to `block_unpacked` bytes with `dictionary`, for the image of
-    /// `partition` from the unpacked offset `image_start` to the end.
+    /// decodes to `block_unpacked` bytes, for the image of `partition` from
+    /// the unpacked offset `image_start` to the end.
     pub(crate) fn new(
         partition: &str,
         block: Range<u64>,
         block_unpacked: u64,
         image_start: u64,
-        dictionary: u32,
     ) -> Self {
         Self {
             partition: partition.to_owned(),
@@ -81,7 +75,6 @@ impl ResetSearch {
             block,
             block_unpacked,
             image_start,
-            dictionary,
             after_piece: Vec::new(),
         }
     }
@@ -155,8 +148,6 @@ impl ResetSearch {
                 starts.push(DecoderStart {
                     packed: position,
                     unpacked,
-                    block_end: self.block.end,
-                    dictionary: self.dictionary,
                 });
             }
         }

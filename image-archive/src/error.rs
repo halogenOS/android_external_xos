@@ -37,6 +37,10 @@ pub enum ArchiveError {
     /// The search read the whole block of the image and found no reset of
     /// the dictionary from which the image decodes.
     NoDecoderStart { partition: String },
+    /// A decoder start was handed in for an image whose block is not one
+    /// LZMA2 stream, which does not have any reset of the dictionary to
+    /// start from.
+    DecoderStartOutsideLzma2Stream { partition: String },
 }
 
 impl fmt::Display for ArchiveError {
@@ -80,6 +84,11 @@ impl fmt::Display for ArchiveError {
                 "the block of {partition}.img has no reset of the dictionary from which the image \
                  decodes"
             ),
+            Self::DecoderStartOutsideLzma2Stream { partition } => write!(
+                f,
+                "the block of {partition}.img is not one LZMA2 stream, so it does not have a reset \
+                 of the dictionary for a decoder to start from"
+            ),
         }
     }
 }
@@ -93,7 +102,8 @@ impl Error for ArchiveError {
             | Self::ImageMissing { .. }
             | Self::ChunkHeader { .. }
             | Self::ImageDiffers { .. }
-            | Self::NoDecoderStart { .. } => None,
+            | Self::NoDecoderStart { .. }
+            | Self::DecoderStartOutsideLzma2Stream { .. } => None,
         }
     }
 }

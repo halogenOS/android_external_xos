@@ -40,10 +40,14 @@ impl ImageArchive {
     ///
     /// # Errors
     ///
-    /// [`ArchiveError::ImageMissing`] when the archive has no such image,
-    /// [`ArchiveError::Read`] when a part cannot be read, and
-    /// [`ArchiveError::ChunkHeader`] when the stream from `start` up to the
-    /// end of the image has no chunk header where the chunk before it ends.
+    /// [`ArchiveError::ImageMissing`] when the archive does not contain such
+    /// an image, [`ArchiveError::CoderUndecodable`] when its block uses a
+    /// coder that the reader cannot decode,
+    /// [`ArchiveError::DecoderStartOutsideLzma2Stream`] when the block of the
+    /// image is not one LZMA2 stream, [`ArchiveError::Read`] when a part
+    /// cannot be read, and [`ArchiveError::ChunkHeader`] when the stream from
+    /// `start` up to the end of the image does not have a chunk header where
+    /// the chunk before it ends.
     ///
     /// # Panics
     ///
@@ -55,11 +59,8 @@ impl ImageArchive {
         partition: &str,
         start: DecoderStart,
     ) -> Result<ImageReader<P>, ArchiveError> {
-        let start = StreamPosition {
-            packed: start.packed,
-            unpacked: start.unpacked,
-        };
-        ImageReader::open(parts, &self.image_in_block(partition)?, start)
+        let (image, start) = self.image_from_start(partition, start)?;
+        ImageReader::open(parts, &image, start)
     }
 }
 
@@ -86,10 +87,6 @@ impl<P: Read + Seek + 'static> ImageReader<P> {
         image: &ImageInBlock<'_>,
         start: StreamPosition,
     ) -> Result<Self, ArchiveError> {
-        assert!(
-            start.unpacked <= image.unpacked.start,
-            "a decoder start lies at or before its image"
-        );
         let mut parts = JoinedParts::new(parts).map_err(read_failure)?;
         let runs = match image.coders.decoding() {
             BlockDecoding::Lzma2Resets => Runs::Listed(find_runs(

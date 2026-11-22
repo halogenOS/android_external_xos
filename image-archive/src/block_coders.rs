@@ -94,14 +94,6 @@ impl BlockCoders {
         self.decoding
     }
 
-    /// The dictionary size of the stream, for a block of one LZMA2 stream.
-    pub(crate) fn lzma2_dictionary(&self) -> Option<u32> {
-        match self.coders.as_slice() {
-            [BlockCoder::Lzma2 { dictionary }] => Some(*dictionary),
-            _ => None,
-        }
-    }
-
     /// The largest dictionary of the coders: the decoded bytes that the
     /// decoder of the block contains in memory.
     pub(crate) fn dictionary_len(&self) -> u32 {

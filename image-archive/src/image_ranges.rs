@@ -7,10 +7,9 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 
 use crc32fast::Hasher;
-use lzma_rust2::Lzma2Reader;
 use sevenz_rust2::{ArchiveEntry, SIGNATURE_HEADER_SIZE};
 
-use crate::block_coders::BlockCoders;
+use crate::block_coders::{BlockCoders, BlockDecoding};
 use crate::{
     ArchiveError, Decoded, DecoderStart, ForwardWalk, ImageArchive, READ_PIECE_LEN, ResetSearch,
     copy_entry, read_failure, read_joined,
@@ -47,22 +46,23 @@ impl ImageArchive {
     /// As [`image_in_block`](Self::image_in_block) fails.
     pub fn image_ranges(&self, partition: &str) -> Result<ImageRanges, ArchiveError> {
         let image = self.image_in_block(partition)?;
-        Ok(match image.coders.lzma2_dictionary() {
-            Some(dictionary)
-                if image.unpacked.end == image.block_unpacked && image.entry.has_crc =>
-            {
+        let ends_with_block = image.unpacked.end == image.block_unpacked;
+        Ok(match image.coders.decoding() {
+            BlockDecoding::Lzma2Resets if ends_with_block && image.entry.has_crc => {
                 ImageRanges::ToBlockEnd(ResetSearch::new(
                     partition,
                     image.packed,
                     image.block_unpacked,
                     image.unpacked.start,
-                    dictionary,
                 ))
             }
-            dictionary => ImageRanges::FromBlockStart(ForwardWalk::new(
+            BlockDecoding::Lzma2Resets => ImageRanges::FromBlockStart(ForwardWalk::new(
                 image.packed,
-                dictionary.map(|_| image.unpacked.end),
+                Some(image.unpacked.end),
             )),
+            BlockDecoding::EveryByte | BlockDecoding::BlockStartOnly => {
+                ImageRanges::FromBlockStart(ForwardWalk::new(image.packed, None))
+            }
         })
     }
 
@@ -73,8 +73,10 @@ impl ImageArchive {
     /// # Errors
     ///
     /// [`ArchiveError::ImageDiffers`] when the CRC32 of the decoded image
-    /// differs from the one in the archive, so `start` was no reset, and
-    /// otherwise as [`extract_image`](Self::extract_image) fails.
+    /// differs from the one in the archive, so `start` was no reset,
+    /// [`ArchiveError::DecoderStartOutsideLzma2Stream`] when the block of the
+    /// image is not one LZMA2 stream, and otherwise as
+    /// [`extract_image`](Self::extract_image) fails.
     ///
     /// # Panics
     ///
@@ -88,57 +90,45 @@ impl ImageArchive {
         sink: &mut dyn Write,
         progress: &mut dyn FnMut(Decoded),
     ) -> Result<u64, ArchiveError> {
+        let (image, start) = self.image_from_start(partition, start)?;
+        image.decode(parts, partition, start, sink, progress)
+    }
+
+    /// Where the image of `partition` lies in its block, and the position in
+    /// the stream of the block from which `start` decodes.
+    ///
+    /// # Errors
+    ///
+    /// As [`image_in_block`](Self::image_in_block) fails, and
+    /// [`ArchiveError::DecoderStartOutsideLzma2Stream`] when the block of the
+    /// image is not one LZMA2 stream.
+    ///
+    /// # Panics
+    ///
+    /// When `start` lies after the start of the image, which no start found
+    /// by the [`ResetSearch`] of the image does.
+    pub(crate) fn image_from_start(
+        &self,
+        partition: &str,
+        start: DecoderStart,
+    ) -> Result<(ImageInBlock<'_>, StreamPosition), ArchiveError> {
         let image = self.image_in_block(partition)?;
-        let skipped = image
-            .unpacked
-            .start
-            .checked_sub(start.unpacked)
-            .expect("a decoder start lies at or before its image");
-        let mut source = read_joined(parts)?;
-        let _at_start: u64 = source
-            .seek(SeekFrom::Start(start.packed))
-            .map_err(read_failure)?;
-        let mut decoder = Lzma2Reader::new(
-            source.take(start.block_end - start.packed),
-            start.dictionary,
-            None,
-        );
-        let total = image.unpacked.end - start.unpacked;
-        let mut done = 0;
-        let mut report = |len| {
-            done += len;
-            progress(Decoded { done, total });
-        };
-        let mut buffer = vec![0; READ_PIECE_LEN];
-        let _skipped_len: u64 = copy_entry(
-            &mut (&mut decoder).take(skipped),
-            &mut io::sink(),
-            &mut buffer,
-            &mut report,
-        )?;
-        let mut checked = CrcWriter {
-            sink,
-            hasher: Hasher::new(),
-        };
-        let image_len = image.unpacked.end - image.unpacked.start;
-        let written = copy_entry(
-            &mut (&mut decoder).take(image_len),
-            &mut checked,
-            &mut buffer,
-            &mut report,
-        )?;
-        if written != image_len {
-            return Err(ArchiveError::Data(io::ErrorKind::UnexpectedEof.into()));
-        }
-        let found = checked.hasher.finalize();
-        if image.entry.has_crc && u64::from(found) != image.entry.crc {
-            return Err(ArchiveError::ImageDiffers {
+        if !matches!(image.coders.decoding(), BlockDecoding::Lzma2Resets) {
+            return Err(ArchiveError::DecoderStartOutsideLzma2Stream {
                 partition: partition.to_owned(),
-                listed: image.entry.crc,
-                found,
             });
         }
-        Ok(written)
+        assert!(
+            start.unpacked <= image.unpacked.start,
+            "a decoder start lies at or before its image"
+        );
+        Ok((
+            image,
+            StreamPosition {
+                packed: start.packed,
+                unpacked: start.unpacked,
+            },
+        ))
     }
 
     /// Where the image of `partition` lies in its block.
