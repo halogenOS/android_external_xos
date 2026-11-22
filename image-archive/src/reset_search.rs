@@ -18,6 +18,7 @@ use std::ops::Range;
 use std::time::Duration;
 
 use lzma_rust2::Lzma2Reader;
+use serde::{Deserialize, Serialize};
 
 use crate::ArchiveError;
 use crate::chunk_header::{CHUNK_SPAN_MAX, Chunk, ChunkStart, END, read_chunk_start};
@@ -29,7 +30,7 @@ use crate::chunk_header::{CHUNK_SPAN_MAX, Chunk, ChunkStart, END, read_chunk_sta
 const PIECE_TIME: Duration = Duration::from_secs(2);
 
 /// A position in an LZMA2 stream from which a decoder can start.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DecoderStart {
     /// The offset of the chunk that resets the dictionary in the archive.
     pub(crate) packed: u64,

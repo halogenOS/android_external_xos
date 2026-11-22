@@ -11,6 +11,7 @@ license = "GPL-3.0-only"
 [workspace.dependencies]
 crc32fast = "=1.5.3"
 lzma-rust2 = { version = "=0.25.0", default-features = false, features = ["std"] }
+serde = { version = "=1.0.229", default-features = false, features = ["derive"] }
 sevenz-rust2 = { version = "=0.25.0", default-features = false }
 
 [workspace.lints.rust]
@@ -34,6 +35,7 @@ license.workspace = true
 [dependencies]
 crc32fast.workspace = true
 lzma-rust2.workspace = true
+serde.workspace = true
 sevenz-rust2.workspace = true
 
 [dev-dependencies]
