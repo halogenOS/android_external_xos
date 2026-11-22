@@ -3,7 +3,9 @@
 //! A 7z archive of the partition images of a stock firmware, each image
 //! named `<partition>.img`, split into parts that follow one another.
 //!
-//! [`ImageArchive::open`] reads the header at the end of the archive.
+//! [`ImageArchive::open`] reads the header at the end of the archive. An
+//! image in a block with a coder that the reader cannot decode fails before
+//! any of its bytes are read.
 //! [`ImageArchive::extract_image`] decodes the block of one image up to the
 //! end of that image and writes only the image to a sink, so the memory used
 //! is the dictionary of the decoder and one piece of bytes, whatever the
@@ -18,11 +20,14 @@
 //! [`ImageArchive::extract_image_from`] decodes the image from there.
 //!
 //! [`ImageArchive::image_reader`] and [`ImageArchive::image_reader_from`]
-//! give an [`ImageReader`], which reads an image at any offset and decodes
-//! only from the last reset of the dictionary before each read.
+//! give an [`ImageReader`], which reads an image at any offset. In a block of
+//! one LZMA2 stream it decodes only from the last reset of the dictionary
+//! before the requested offset, in a block of other coders from the start of
+//! the block.
 
 #![forbid(unsafe_code)]
 
+mod block_coders;
 mod chunk_header;
 mod error;
 mod forward_walk;
@@ -34,9 +39,8 @@ mod reset_search;
 mod tests;
 
 use std::io::{self, BufReader, Read, Seek, Write};
-use std::ptr;
 
-use sevenz_rust2::{Archive, ArchiveEntry, BlockDecoder, Password};
+use sevenz_rust2::{Archive, Password};
 
 pub use error::ArchiveError;
 pub use forward_walk::ForwardWalk;
@@ -44,6 +48,7 @@ pub use image_ranges::ImageRanges;
 pub use image_reader::ImageReader;
 pub use reset_search::{DecoderStart, PieceLen, ResetSearch};
 
+use crate::block_coders::BlockCoders;
 use crate::joined_parts::{JoinedParts, PartUnreadable};
 
 /// The bytes that the decoder reads from the parts at once, and that an
@@ -53,9 +58,6 @@ const READ_PIECE_LEN: usize = 64 * 1024;
 
 /// The ending of the name of the image of a partition in the archive.
 const IMAGE_SUFFIX: &str = ".img";
-
-/// The page decodes in its worker, which starts no threads of its own.
-const DECODER_THREADS: u32 = 1;
 
 /// How far the decoder has come towards the end of an image: `done` of the
 /// `total` bytes that the block of the image holds up to its end.
@@ -70,6 +72,9 @@ pub struct Decoded {
 /// such as the parts on their server before their bytes are stored.
 pub struct ImageArchive {
     archive: Archive,
+    /// The coders of each block, in the order of the blocks, or the method
+    /// ID of the first coder of the block that the reader cannot decode.
+    block_coders: Vec<Result<BlockCoders, Vec<u8>>>,
 }
 
 impl ImageArchive {
@@ -83,7 +88,17 @@ impl ImageArchive {
     pub fn open<P: Read + Seek>(parts: Vec<P>) -> Result<Self, ArchiveError> {
         let mut source = read_joined(parts)?;
         let archive = Archive::read(&mut source, &Password::empty()).map_err(ArchiveError::Open)?;
-        Ok(Self { archive })
+        let block_coders = archive
+            .blocks
+            .iter()
+            .map(|block| {
+                BlockCoders::read(block).map_err(|coder| coder.encoder_method_id().to_vec())
+            })
+            .collect();
+        Ok(Self {
+            archive,
+            block_coders,
+        })
     }
 
     /// The length of the image of `partition`.
@@ -105,9 +120,10 @@ impl ImageArchive {
     ///
     /// # Errors
     ///
-    /// [`ArchiveError`] when the archive has no such image, when a part
-    /// cannot be read, when the block cannot be decoded, and when `sink`
-    /// fails.
+    /// [`ArchiveError`] when the archive has no such image, when the block
+    /// of the image uses a coder that the reader cannot decode, when a part
+    /// cannot be read, when the block cannot be decoded or the image does
+    /// not match its CRC32, and when `sink` fails.
     pub fn extract_image<P: Read + Seek>(
         &self,
         parts: Vec<P>,
@@ -115,46 +131,9 @@ impl ImageArchive {
         sink: &mut dyn Write,
         progress: &mut dyn FnMut(Decoded),
     ) -> Result<u64, ArchiveError> {
-        let (index, block) = self.image_entry(partition)?;
-        let first = self.archive.stream_map.block_first_file_index[block];
-        let total = self.archive.files[first..=index]
-            .iter()
-            .map(ArchiveEntry::size)
-            .sum();
-        let image = &self.archive.files[index];
-        let mut source = read_joined(parts)?;
-        let password = Password::empty();
-        let mut buffer = vec![0; READ_PIECE_LEN];
-        let mut discarded = io::sink();
-        let mut done = 0;
-        let mut extracted = None;
-        let _decoded_to_block_end: bool = BlockDecoder::new(
-            DECODER_THREADS,
-            block,
-            &self.archive,
-            &password,
-            &mut source,
-        )
-        .for_each_entries(&mut |entry, data| {
-            let is_image = ptr::eq(entry, image);
-            let out: &mut dyn Write = if is_image { &mut *sink } else { &mut discarded };
-            let copied = copy_entry(data, out, &mut buffer, &mut |len| {
-                done += len;
-                progress(Decoded { done, total });
-            });
-            let ends = is_image || copied.is_err();
-            if ends {
-                extracted = Some(copied);
-            }
-            // Returning false leaves the rest of the block undecoded.
-            Ok(!ends)
-        })
-        .map_err(ArchiveError::Decode)?;
-        extracted.unwrap_or_else(|| {
-            Err(ArchiveError::ImageMissing {
-                partition: partition.to_owned(),
-            })
-        })
+        let image = self.image_in_block(partition)?;
+        let start = image.block_start();
+        image.decode(parts, partition, start, sink, progress)
     }
 
     /// The index of the first entry of the image of `partition`, and the

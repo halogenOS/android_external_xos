@@ -8,8 +8,9 @@ use std::ops::Range;
 
 use crc32fast::Hasher;
 use lzma_rust2::Lzma2Reader;
-use sevenz_rust2::{ArchiveEntry, EncoderMethod, SIGNATURE_HEADER_SIZE};
+use sevenz_rust2::{ArchiveEntry, SIGNATURE_HEADER_SIZE};
 
+use crate::block_coders::BlockCoders;
 use crate::{
     ArchiveError, Decoded, DecoderStart, ForwardWalk, ImageArchive, READ_PIECE_LEN, ResetSearch,
     copy_entry, read_failure, read_joined,
@@ -34,9 +35,7 @@ pub(crate) struct ImageInBlock<'a> {
     /// The bytes of the image in the decoded block.
     pub(crate) unpacked: Range<u64>,
     block_unpacked: u64,
-    /// The dictionary size of the LZMA2 stream of the block, for a block of
-    /// one LZMA2 stream.
-    pub(crate) dictionary: Option<u32>,
+    pub(crate) coders: &'a BlockCoders,
 }
 
 impl ImageArchive {
@@ -45,11 +44,10 @@ impl ImageArchive {
     ///
     /// # Errors
     ///
-    /// [`ArchiveError::ImageMissing`] when the archive has no image of
-    /// `partition` with data.
+    /// As [`image_in_block`](Self::image_in_block) fails.
     pub fn image_ranges(&self, partition: &str) -> Result<ImageRanges, ArchiveError> {
         let image = self.image_in_block(partition)?;
-        Ok(match image.dictionary {
+        Ok(match image.coders.lzma2_dictionary() {
             Some(dictionary)
                 if image.unpacked.end == image.block_unpacked && image.entry.has_crc =>
             {
@@ -143,6 +141,13 @@ impl ImageArchive {
         Ok(written)
     }
 
+    /// Where the image of `partition` lies in its block.
+    ///
+    /// # Errors
+    ///
+    /// [`ArchiveError::ImageMissing`] when the archive does not contain such
+    /// an image, and [`ArchiveError::CoderUndecodable`] when its block uses a
+    /// coder that the reader cannot decode.
     pub(crate) fn image_in_block(&self, partition: &str) -> Result<ImageInBlock<'_>, ArchiveError> {
         let (index, block) = self.image_entry(partition)?;
         let archive = &self.archive;
@@ -162,40 +167,97 @@ impl ImageArchive {
         let packed_start =
             SIGNATURE_HEADER_SIZE + archive.pack_pos() + map.pack_stream_offsets()[first_pack];
         let packed_len: u64 = archive.pack_sizes()[first_pack..end_pack].iter().sum();
-        let coders = &archive.blocks[block].coders;
-        let dictionary = match coders.as_slice() {
-            [coder]
-                if end_pack - first_pack == 1
-                    && coder.encoder_method_id() == EncoderMethod::ID_LZMA2 =>
-            {
-                coder
-                    .properties()
-                    .first()
-                    .copied()
-                    .and_then(lzma2_dictionary_size)
-            }
-            _ => None,
-        };
         Ok(ImageInBlock {
             entry,
             packed: packed_start..packed_start + packed_len,
             unpacked: image_start..image_start + entry.size(),
             block_unpacked: archive.blocks[block].get_unpack_size(),
-            dictionary,
+            coders: self.block_coders[block].as_ref().map_err(|coder| {
+                ArchiveError::CoderUndecodable {
+                    partition: partition.to_owned(),
+                    coder: coder.clone(),
+                }
+            })?,
         })
     }
 }
 
-/// The dictionary size that the property byte of an LZMA2 coder gives:
-/// section 5.3.1 of the .xz file format 1.2.1,
-/// <https://tukaani.org/xz/xz-file-format.txt>, read on 2026-11-17. A byte
-/// above 40 is invalid.
-fn lzma2_dictionary_size(property: u8) -> Option<u32> {
-    match property {
-        0..40 => Some((2 | u32::from(property & 1)) << (property / 2 + 11)),
-        40 => Some(u32::MAX),
-        _ => None,
+impl ImageInBlock<'_> {
+    /// The position in the stream of the block at its start.
+    pub(crate) fn block_start(&self) -> StreamPosition {
+        StreamPosition {
+            packed: self.packed.start,
+            unpacked: 0,
+        }
     }
+
+    /// Write the image, decoded from `parts` from `start`, to `sink`, and
+    /// hand `progress` how far the decoder has come after each piece. The
+    /// bytes before the image are decoded and dropped. Returns the number of
+    /// bytes written.
+    pub(crate) fn decode<P: Read + Seek>(
+        &self,
+        parts: Vec<P>,
+        partition: &str,
+        start: StreamPosition,
+        sink: &mut dyn Write,
+        progress: &mut dyn FnMut(Decoded),
+    ) -> Result<u64, ArchiveError> {
+        let skipped = self.unpacked.start - start.unpacked;
+        let mut source = read_joined(parts)?;
+        let _at_start: u64 = source
+            .seek(SeekFrom::Start(start.packed))
+            .map_err(read_failure)?;
+        let mut decoder = self
+            .coders
+            .decoder(source.take(self.packed.end - start.packed))
+            .map_err(read_failure)?;
+        let total = self.unpacked.end - start.unpacked;
+        let mut done = 0;
+        let mut report = |len| {
+            done += len;
+            progress(Decoded { done, total });
+        };
+        let mut buffer = vec![0; READ_PIECE_LEN];
+        let _skipped_len: u64 = copy_entry(
+            &mut (&mut decoder).take(skipped),
+            &mut io::sink(),
+            &mut buffer,
+            &mut report,
+        )?;
+        let mut checked = CrcWriter {
+            sink,
+            hasher: Hasher::new(),
+        };
+        let image_len = self.unpacked.end - self.unpacked.start;
+        let written = copy_entry(
+            &mut (&mut decoder).take(image_len),
+            &mut checked,
+            &mut buffer,
+            &mut report,
+        )?;
+        if written != image_len {
+            return Err(ArchiveError::Data(io::ErrorKind::UnexpectedEof.into()));
+        }
+        let found = checked.hasher.finalize();
+        if self.entry.has_crc && u64::from(found) != self.entry.crc {
+            return Err(ArchiveError::ImageDiffers {
+                partition: partition.to_owned(),
+                listed: self.entry.crc,
+                found,
+            });
+        }
+        Ok(written)
+    }
+}
+
+/// A position in the packed stream of a block.
+#[derive(Clone, Copy)]
+pub(crate) struct StreamPosition {
+    /// The offset in the archive.
+    pub(crate) packed: u64,
+    /// The offset in the decoded block.
+    pub(crate) unpacked: u64,
 }
 
 /// A sink that computes the CRC32 of the bytes written to it.

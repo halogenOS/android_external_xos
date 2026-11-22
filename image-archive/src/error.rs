@@ -6,14 +6,17 @@
 use std::error::Error;
 use std::{fmt, io};
 
+use sevenz_rust2::EncoderMethod;
+
 #[derive(Debug)]
 pub enum ArchiveError {
     /// The parts are not a 7z archive whose header can be read.
     Open(sevenz_rust2::Error),
+    /// The block of the image of the partition uses a coder, given by its
+    /// method ID, that the reader cannot decode.
+    CoderUndecodable { partition: String, coder: Vec<u8> },
     /// The archive has no image of the partition with data.
     ImageMissing { partition: String },
-    /// The block of the image cannot be decoded with the coders it names.
-    Decode(sevenz_rust2::Error),
     /// A part of the archive cannot be read.
     Read(io::Error),
     /// The decoded data of an entry is damaged, or does not match its
@@ -34,20 +37,27 @@ pub enum ArchiveError {
     /// The search read the whole block of the image and found no reset of
     /// the dictionary from which the image decodes.
     NoDecoderStart { partition: String },
-    /// The block of the image is not one LZMA2 stream, which a read of the
-    /// image at any offset needs to start the decoder at a reset of the
-    /// dictionary.
-    NotLzma2 { partition: String },
 }
 
 impl fmt::Display for ArchiveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Open(source) => write!(f, "the archive cannot be opened: {source}"),
+            Self::CoderUndecodable { partition, coder } => match EncoderMethod::by_id(coder) {
+                Some(method) => write!(
+                    f,
+                    "the block of {partition}.img uses the coder {}, which cannot be decoded",
+                    method.name()
+                ),
+                None => write!(
+                    f,
+                    "the block of {partition}.img uses the coder with the ID {coder:02X?}, which \
+                     cannot be decoded"
+                ),
+            },
             Self::ImageMissing { partition } => {
                 write!(f, "the archive has no image {partition}.img")
             }
-            Self::Decode(source) => write!(f, "the archive cannot be decoded: {source}"),
             Self::Read(source) => write!(f, "the archive cannot be read: {source}"),
             Self::Data(source) => write!(f, "the data of the archive is damaged: {source}"),
             Self::Write(source) => write!(f, "the image cannot be written: {source}"),
@@ -70,11 +80,6 @@ impl fmt::Display for ArchiveError {
                 "the block of {partition}.img has no reset of the dictionary from which the image \
                  decodes"
             ),
-            Self::NotLzma2 { partition } => write!(
-                f,
-                "the block of {partition}.img is not one LZMA2 stream, so the image cannot be read \
-                 without decoding the block from its start"
-            ),
         }
     }
 }
@@ -82,13 +87,13 @@ impl fmt::Display for ArchiveError {
 impl Error for ArchiveError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::Open(source) | Self::Decode(source) => Some(source),
+            Self::Open(source) => Some(source),
             Self::Read(source) | Self::Data(source) | Self::Write(source) => Some(source),
-            Self::ImageMissing { .. }
+            Self::CoderUndecodable { .. }
+            | Self::ImageMissing { .. }
             | Self::ChunkHeader { .. }
             | Self::ImageDiffers { .. }
-            | Self::NoDecoderStart { .. }
-            | Self::NotLzma2 { .. } => None,
+            | Self::NoDecoderStart { .. } => None,
         }
     }
 }
