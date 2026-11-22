@@ -3,7 +3,8 @@
 //! An image read at any offset. In a block of one LZMA2 stream, each chunk
 //! that resets the dictionary starts a run that decodes without the bytes
 //! before it, so a read decodes only from the last reset at or before its
-//! first byte. A block of other coders is one run from its start.
+//! first byte. In an uncompressed block, a run starts at every byte. A block
+//! of other coders is one run from its start.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -11,7 +12,7 @@ use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::rc::Rc;
 
-use crate::block_coders::BlockCoders;
+use crate::block_coders::{BlockCoders, BlockDecoding};
 use crate::chunk_header::{Chunk, ChunkStart, HEADER_LEN_MAX, read_chunk_start};
 use crate::image_ranges::{ImageInBlock, StreamPosition};
 use crate::joined_parts::JoinedParts;
@@ -69,9 +70,7 @@ impl ImageArchive {
 pub struct ImageReader<P> {
     /// The bytes of the image in the decoded block.
     image: Range<u64>,
-    /// The start of every run from the decoder start up to the end of the
-    /// image, in their order.
-    runs: Vec<StreamPosition>,
+    runs: Runs,
     block_end: u64,
     coders: BlockCoders,
     /// The parts, which the decoder of a run reads from where the reader
@@ -92,9 +91,17 @@ impl<P: Read + Seek + 'static> ImageReader<P> {
             "a decoder start lies at or before its image"
         );
         let mut parts = JoinedParts::new(parts).map_err(read_failure)?;
-        let runs = match image.coders.lzma2_dictionary() {
-            Some(_) => find_runs(&mut parts, start, image.packed.end, image.unpacked.end)?,
-            None => vec![start],
+        let runs = match image.coders.decoding() {
+            BlockDecoding::Lzma2Resets => Runs::Listed(find_runs(
+                &mut parts,
+                start,
+                image.packed.end,
+                image.unpacked.end,
+            )?),
+            BlockDecoding::EveryByte => Runs::EveryByte {
+                block_start: image.packed.start,
+            },
+            BlockDecoding::BlockStartOnly => Runs::Listed(vec![start]),
         };
         Ok(Self {
             image: image.unpacked.clone(),
@@ -125,7 +132,7 @@ impl<P: Read + Seek + 'static> ImageReader<P> {
             at + buf.len() as u64 <= self.image.end,
             "a read reaches past the end of its image"
         );
-        let run = self.runs[self.runs.partition_point(|run| run.unpacked <= at) - 1];
+        let run = self.runs.last_at_or_before(at);
         let mut decoder = match self.decoder.take() {
             Some(decoder) if decoder.recent_start() <= at && run.unpacked <= decoder.at => decoder,
             _ => self.start_run(run)?,
@@ -157,6 +164,29 @@ struct SharedParts<P>(Rc<RefCell<BufReader<JoinedParts<P>>>>);
 impl<P: Read + Seek> Read for SharedParts<P> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.0.borrow_mut().read(buf)
+    }
+}
+
+/// The runs from the decoder start up to the end of an image.
+enum Runs {
+    /// The start of every run, in their order.
+    Listed(Vec<StreamPosition>),
+    /// A run at every byte of an uncompressed block that starts at
+    /// `block_start` in the archive.
+    EveryByte { block_start: u64 },
+}
+
+impl Runs {
+    /// The start of the last run at or before the offset `at` in the decoded
+    /// block.
+    fn last_at_or_before(&self, at: u64) -> StreamPosition {
+        match self {
+            Self::Listed(runs) => runs[runs.partition_point(|run| run.unpacked <= at) - 1],
+            Self::EveryByte { block_start } => StreamPosition {
+                packed: block_start + at,
+                unpacked: at,
+            },
+        }
     }
 }
 

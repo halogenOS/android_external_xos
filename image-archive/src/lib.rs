@@ -22,8 +22,9 @@
 //! [`ImageArchive::image_reader`] and [`ImageArchive::image_reader_from`]
 //! give an [`ImageReader`], which reads an image at any offset. In a block of
 //! one LZMA2 stream it decodes only from the last reset of the dictionary
-//! before the requested offset, in a block of other coders from the start of
-//! the block.
+//! before the requested offset, in an uncompressed block it reads from the
+//! requested offset, and in a block of other coders it decodes from the start
+//! of the block.
 
 #![forbid(unsafe_code)]
 

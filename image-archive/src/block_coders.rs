@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The coders of each block of the archive, read once when the archive is
 //! opened. A block of one LZMA2 stream decodes from every reset of its
-//! dictionary, a block of other coders only from its start.
+//! dictionary, an uncompressed block from every byte, and a block of other
+//! coders only from its start.
 
 use std::io::{self, Read};
 
@@ -14,7 +15,23 @@ use sevenz_rust2::{Block, Coder, EncoderMethod};
 /// The coders of a block, in the order in which they decode its packed
 /// bytes.
 #[derive(Clone)]
-pub(crate) struct BlockCoders(Vec<BlockCoder>);
+pub(crate) struct BlockCoders {
+    coders: Vec<BlockCoder>,
+    decoding: BlockDecoding,
+}
+
+/// Where a decoder of a block can start.
+#[derive(Clone, Copy)]
+pub(crate) enum BlockDecoding {
+    /// At every reset of the dictionary, in a block of one LZMA2 stream.
+    Lzma2Resets,
+    /// At every byte, in a block whose coders copy their bytes, so that each
+    /// decoded byte lies at the same offset from the block start as its
+    /// packed byte.
+    EveryByte,
+    /// Only at the start of the block.
+    BlockStartOnly,
+}
 
 /// A coder that the reader of a block decodes.
 #[derive(Clone, Copy)]
@@ -57,18 +74,29 @@ impl BlockCoders {
     /// The coders of `block`, or the first of its coders that the reader
     /// cannot decode.
     pub(crate) fn read(block: &Block) -> Result<Self, &Coder> {
-        block
+        let coders: Vec<_> = block
             .ordered_coder_iter()
             .map(|(index, coder)| {
                 BlockCoder::read(coder, block.get_unpack_size_at_index(index)).ok_or(coder)
             })
-            .collect::<Result<_, _>>()
-            .map(Self)
+            .collect::<Result<_, _>>()?;
+        let decoding = match coders.as_slice() {
+            [BlockCoder::Lzma2 { .. }] => BlockDecoding::Lzma2Resets,
+            coders if coders.iter().all(|coder| matches!(coder, BlockCoder::Copy)) => {
+                BlockDecoding::EveryByte
+            }
+            _ => BlockDecoding::BlockStartOnly,
+        };
+        Ok(Self { coders, decoding })
+    }
+
+    pub(crate) fn decoding(&self) -> BlockDecoding {
+        self.decoding
     }
 
     /// The dictionary size of the stream, for a block of one LZMA2 stream.
     pub(crate) fn lzma2_dictionary(&self) -> Option<u32> {
-        match self.0.as_slice() {
+        match self.coders.as_slice() {
             [BlockCoder::Lzma2 { dictionary }] => Some(*dictionary),
             _ => None,
         }
@@ -77,7 +105,7 @@ impl BlockCoders {
     /// The largest dictionary of the coders: the decoded bytes that the
     /// decoder of the block contains in memory.
     pub(crate) fn dictionary_len(&self) -> u32 {
-        self.0
+        self.coders
             .iter()
             .map(|coder| match coder {
                 BlockCoder::Lzma { dictionary, .. } | BlockCoder::Lzma2 { dictionary } => {
@@ -92,7 +120,7 @@ impl BlockCoders {
     /// The decoder of `packed`, the bytes of the block from its start, or
     /// from a reset of the dictionary for a block of one LZMA2 stream.
     pub(crate) fn decoder<'r>(&self, packed: impl Read + 'r) -> io::Result<Box<dyn Read + 'r>> {
-        self.0
+        self.coders
             .iter()
             .try_fold(Box::new(packed) as Box<dyn Read + 'r>, |input, coder| {
                 coder.decoder(input)
