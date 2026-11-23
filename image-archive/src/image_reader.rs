@@ -64,10 +64,11 @@ impl ImageArchive {
     }
 }
 
-/// The image of a partition, read at any offset. A read copies the bytes
-/// that the decoder of the read before returned last, or goes on with that
-/// decoder when it stopped in the same run before the read. Otherwise it
-/// starts a new decoder at the run.
+/// The image of a partition, read at any offset, in pages of
+/// [`READ_PIECE_LEN`] bytes. A read copies a page that a read before decoded,
+/// or the bytes that the decoder of the read before returned last, or goes on
+/// with that decoder when it stopped in the same run before the page.
+/// Otherwise it starts a new decoder at the run.
 pub struct ImageReader<P> {
     /// The bytes of the image in the decoded block.
     image: Range<u64>,
@@ -79,6 +80,16 @@ pub struct ImageReader<P> {
     parts: Rc<RefCell<BufReader<JoinedParts<P>>>>,
     /// The decoder that the read before stopped in.
     decoder: Option<RunDecoder>,
+    pages: DecodedPages,
+}
+
+/// The pages of the image that reads decoded, the most recently read last.
+struct DecodedPages {
+    /// The offset in the decoded block of each page, with its bytes.
+    pages: VecDeque<(u64, Vec<u8>)>,
+    /// How many pages are kept at most: as many bytes as the dictionary,
+    /// which the decoder uses in memory already.
+    kept: usize,
 }
 
 impl<P: Read + Seek + 'static> ImageReader<P> {
@@ -100,6 +111,8 @@ impl<P: Read + Seek + 'static> ImageReader<P> {
             },
             BlockDecoding::BlockStartOnly => Runs::Listed(vec![start]),
         };
+        let kept_pages =
+            clamp_len(image.coders.dictionary_len().into(), usize::MAX) / READ_PIECE_LEN;
         Ok(Self {
             image: image.unpacked.clone(),
             runs,
@@ -110,6 +123,10 @@ impl<P: Read + Seek + 'static> ImageReader<P> {
                 parts,
             ))),
             decoder: None,
+            pages: DecodedPages {
+                pages: VecDeque::new(),
+                kept: kept_pages,
+            },
         })
     }
 
@@ -124,11 +141,36 @@ impl<P: Read + Seek + 'static> ImageReader<P> {
     ///
     /// When `buf` reaches past the end of the image.
     pub fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<(), ArchiveError> {
-        let at = self.image.start + offset;
         assert!(
-            at + buf.len() as u64 <= self.image.end,
+            self.image.start + offset + buf.len() as u64 <= self.image.end,
             "a read reaches past the end of its image"
         );
+        let mut filled = 0;
+        while filled < buf.len() {
+            let in_image = offset + filled as u64;
+            let page_start = in_image - in_image % READ_PIECE_LEN as u64;
+            let page = self.page(self.image.start + page_start)?;
+            let from = clamp_len(in_image - page_start, usize::MAX);
+            let len = (page.len() - from).min(buf.len() - filled);
+            buf[filled..filled + len].copy_from_slice(&page[from..from + len]);
+            filled += len;
+        }
+        Ok(())
+    }
+
+    /// The page of the image from the offset `start` in the decoded block.
+    fn page(&mut self, start: u64) -> Result<&[u8], ArchiveError> {
+        if let Some(page) = self.pages.take(start) {
+            return Ok(self.pages.keep(page));
+        }
+        let len = (self.image.end - start).min(READ_PIECE_LEN as u64);
+        let mut bytes = vec![0; clamp_len(len, usize::MAX)];
+        self.decode_at(start, &mut bytes)?;
+        Ok(self.pages.keep((start, bytes)))
+    }
+
+    /// Fill `buf` with the decoded bytes from the offset `at` in the block.
+    fn decode_at(&mut self, at: u64, buf: &mut [u8]) -> Result<(), ArchiveError> {
         let run = self.runs.last_at_or_before(at);
         let mut decoder = match self.decoder.take() {
             Some(decoder) if decoder.recent_start() <= at && run.unpacked <= decoder.at => decoder,
@@ -152,6 +194,28 @@ impl<P: Read + Seek + 'static> ImageReader<P> {
             kept: clamp_len(self.coders.dictionary_len().into(), usize::MAX),
             at: run.unpacked,
         })
+    }
+}
+
+impl DecodedPages {
+    /// The page from the offset `start` in the decoded block, taken out of
+    /// the kept pages.
+    fn take(&mut self, start: u64) -> Option<(u64, Vec<u8>)> {
+        let index = self
+            .pages
+            .iter()
+            .position(|(page_start, _)| *page_start == start)?;
+        self.pages.remove(index)
+    }
+
+    /// Keep `page` as the most recently read one, in place of the least
+    /// recently read ones beyond those kept, and return its bytes.
+    fn keep(&mut self, page: (u64, Vec<u8>)) -> &[u8] {
+        while self.pages.len() >= self.kept.max(1) {
+            drop(self.pages.pop_front());
+        }
+        self.pages.push_back(page);
+        &self.pages[self.pages.len() - 1].1
     }
 }
 
