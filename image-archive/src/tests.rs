@@ -69,16 +69,58 @@ fn extracts_an_image_after_the_images_before_it_in_its_block() {
     );
 }
 
-/// A part that counts the bytes read from it in `read`.
+/// Bytes that do not compress, `len` of them, from a xorshift generator.
+fn noise_bytes(len: usize) -> Vec<u8> {
+    let mut state: u32 = 0x9E37_79B9;
+    (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state.to_le_bytes()[0]
+        })
+        .collect()
+}
+
+/// The archive of the single image `vendor.img` in a block of one LZMA2
+/// stream with a dictionary of `dictionary_len` bytes.
+fn vendor_archive(vendor: &[u8], dictionary_len: u32) -> Vec<u8> {
+    let mut options = Lzma2Options::default();
+    options.set_dictionary_size(dictionary_len);
+    let mut writer = ArchiveWriter::new(Cursor::new(Vec::new())).unwrap();
+    let _written = writer
+        .set_content_methods(vec![options.into()])
+        .push_archive_entries(
+            vec![ArchiveEntry::new_file("vendor.img")],
+            vec![SourceReader::new(vendor)],
+        )
+        .unwrap();
+    writer.finish().unwrap().into_inner()
+}
+
+/// A part that counts the bytes read from it in `read`, and the reads in
+/// `reads`.
 struct CountedPart {
     bytes: Cursor<Vec<u8>>,
     read: Rc<Cell<u64>>,
+    reads: Rc<Cell<u64>>,
+}
+
+impl CountedPart {
+    fn new(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes: Cursor::new(bytes),
+            read: Rc::default(),
+            reads: Rc::default(),
+        }
+    }
 }
 
 impl Read for CountedPart {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let len = self.bytes.read(buf)?;
         self.read.set(self.read.get() + len as u64);
+        self.reads.set(self.reads.get() + 1);
         Ok(len)
     }
 }
@@ -93,22 +135,9 @@ impl Seek for CountedPart {
 fn a_page_read_again_after_a_read_past_the_dictionary_is_not_decoded_again() {
     const PAGE: usize = 64 * 1024;
     let vendor = image_bytes(2, 16 * PAGE);
-    let mut options = Lzma2Options::default();
-    options.set_dictionary_size(4 * u32::try_from(PAGE).unwrap());
-    let mut writer = ArchiveWriter::new(Cursor::new(Vec::new())).unwrap();
-    let _written = writer
-        .set_content_methods(vec![options.into()])
-        .push_archive_entries(
-            vec![ArchiveEntry::new_file("vendor.img")],
-            vec![SourceReader::new(vendor.as_slice())],
-        )
-        .unwrap();
-    let archive_bytes = writer.finish().unwrap().into_inner();
-    let read = Rc::new(Cell::new(0));
-    let part = CountedPart {
-        bytes: Cursor::new(archive_bytes.clone()),
-        read: Rc::clone(&read),
-    };
+    let archive_bytes = vendor_archive(&vendor, 4 * u32::try_from(PAGE).unwrap());
+    let part = CountedPart::new(archive_bytes.clone());
+    let read = Rc::clone(&part.read);
     let archive = ImageArchive::open(vec![Cursor::new(archive_bytes)]).unwrap();
     let mut reader = archive.image_reader(vec![part], "vendor").unwrap();
 
@@ -126,6 +155,27 @@ fn a_page_read_again_after_a_read_past_the_dictionary_is_not_decoded_again() {
         (vendor[10..110].to_vec(), vendor[10..110].to_vec())
     );
     assert_eq!(later, vendor[10 * PAGE..10 * PAGE + 100]);
+}
+
+#[test]
+fn finding_the_runs_of_a_block_reads_it_in_pieces_as_long_as_the_dictionary() {
+    const DICTIONARY_LEN: u32 = 1 << 20;
+    // Bytes that do not compress fill a chunk of at most 64 KiB each.
+    let vendor = noise_bytes(4 << 20);
+    let archive_bytes = vendor_archive(&vendor, DICTIONARY_LEN);
+    let archive_len = archive_bytes.len() as u64;
+    let part = CountedPart::new(archive_bytes.clone());
+    let reads = Rc::clone(&part.reads);
+    let archive = ImageArchive::open(vec![Cursor::new(archive_bytes)]).unwrap();
+
+    let mut reader = archive.image_reader(vec![part], "vendor").unwrap();
+
+    assert!(reads.get() <= archive_len.div_ceil(DICTIONARY_LEN.into()) + 1);
+    let mut last = vec![0; 100];
+    reader
+        .read_at(vendor.len() as u64 - 100, &mut last)
+        .unwrap();
+    assert_eq!(last, vendor[vendor.len() - 100..]);
 }
 
 #[test]
