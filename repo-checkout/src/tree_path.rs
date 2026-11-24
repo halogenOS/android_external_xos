@@ -1,0 +1,58 @@
+// SPDX-FileCopyrightText: The halogenOS Project
+// SPDX-License-Identifier: Apache-2.0
+
+use std::fmt;
+use std::path::{Component, Path};
+
+/// The path of a repository below the top of the checkout.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TreePath(String);
+
+impl TreePath {
+    /// # Errors
+    ///
+    /// Fails when `path` is empty, absolute or leaves the top with `..`.
+    pub fn new(path: String) -> Result<Self, PathOutsideTree> {
+        let below_top = !path.is_empty()
+            && Path::new(&path)
+                .components()
+                .all(|component| matches!(component, Component::Normal(_)));
+        if below_top {
+            Ok(Self(path))
+        } else {
+            Err(PathOutsideTree(path))
+        }
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for TreePath {
+    fn as_ref(&self) -> &Path {
+        Path::new(&self.0)
+    }
+}
+
+impl fmt::Display for TreePath {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+#[derive(Debug)]
+pub struct PathOutsideTree(pub String);
+
+impl fmt::Display for PathOutsideTree {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "{:?} is not a directory below the top of the checkout",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for PathOutsideTree {}
