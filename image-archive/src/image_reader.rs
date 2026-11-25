@@ -16,7 +16,7 @@ use crate::block_coders::{BlockCoders, BlockDecoding};
 use crate::chunk_header::{Chunk, ChunkStart, HEADER_LEN_MAX, read_chunk_start};
 use crate::image_ranges::{ImageInBlock, StreamPosition};
 use crate::joined_parts::JoinedParts;
-use crate::{ArchiveError, DecoderStart, ImageArchive, READ_PIECE_LEN, read_failure};
+use crate::{ArchiveError, DecoderStart, ImageArchive, READ_PIECE_LEN, WalkedStarts, read_failure};
 
 impl ImageArchive {
     /// The image of `partition` in `parts`, read at any offset, decoded from
@@ -62,6 +62,52 @@ impl ImageArchive {
         let (image, start) = self.image_from_start(partition, start)?;
         ImageReader::open(parts, &image, start)
     }
+
+    /// The image of `partition` in `parts`, read at any offset, decoded from
+    /// `starts`, the decoder starts that the [`ForwardWalk`](crate::ForwardWalk)
+    /// of the image passed, so that the reader reads no chunk header again.
+    ///
+    /// # Errors
+    ///
+    /// [`ArchiveError::ImageMissing`] when the archive does not contain such
+    /// an image, [`ArchiveError::CoderUndecodable`] when its block uses a
+    /// coder that the reader cannot decode,
+    /// [`ArchiveError::DecoderStartOutsideLzma2Stream`] when the block of the
+    /// image is not one LZMA2 stream, [`ArchiveError::NoDecoderStart`] when
+    /// `starts` begin after the start of the image, and [`ArchiveError::Read`]
+    /// when a part cannot be read.
+    pub fn image_reader_from_walk<P: Read + Seek + 'static>(
+        &self,
+        parts: Vec<P>,
+        partition: &str,
+        starts: &WalkedStarts,
+    ) -> Result<ImageReader<P>, ArchiveError> {
+        let image = self.image_in_block(partition)?;
+        if !matches!(image.coders.decoding(), BlockDecoding::Lzma2Resets) {
+            return Err(ArchiveError::DecoderStartOutsideLzma2Stream {
+                partition: partition.to_owned(),
+            });
+        }
+        if starts
+            .0
+            .first()
+            .is_none_or(|first| first.unpacked > image.unpacked.start)
+        {
+            return Err(ArchiveError::NoDecoderStart {
+                partition: partition.to_owned(),
+            });
+        }
+        let runs = starts
+            .0
+            .iter()
+            .map(|start| StreamPosition {
+                packed: start.packed,
+                unpacked: start.unpacked,
+            })
+            .collect();
+        let parts = JoinedParts::new(parts).map_err(read_failure)?;
+        Ok(ImageReader::on_runs(parts, &image, Runs::Listed(runs)))
+    }
 }
 
 /// The image of a partition, read at any offset, in pages of
@@ -99,22 +145,24 @@ impl<P: Read + Seek + 'static> ImageReader<P> {
         start: StreamPosition,
     ) -> Result<Self, ArchiveError> {
         let mut parts = JoinedParts::new(parts).map_err(read_failure)?;
-        let dictionary_len = clamp_len(image.coders.dictionary_len().into(), usize::MAX);
         let runs = match image.coders.decoding() {
             BlockDecoding::Lzma2Resets => Runs::Listed(find_runs(
                 &mut parts,
                 start,
                 image.packed.end,
                 image.unpacked.end,
-                dictionary_len,
+                dictionary_len(image.coders),
             )?),
             BlockDecoding::EveryByte => Runs::EveryByte {
                 block_start: image.packed.start,
             },
             BlockDecoding::BlockStartOnly => Runs::Listed(vec![start]),
         };
-        let kept_pages = dictionary_len / READ_PIECE_LEN;
-        Ok(Self {
+        Ok(Self::on_runs(parts, image, runs))
+    }
+
+    fn on_runs(parts: JoinedParts<P>, image: &ImageInBlock<'_>, runs: Runs) -> Self {
+        Self {
             image: image.unpacked.clone(),
             runs,
             block_end: image.packed.end,
@@ -126,9 +174,9 @@ impl<P: Read + Seek + 'static> ImageReader<P> {
             decoder: None,
             pages: DecodedPages {
                 pages: VecDeque::new(),
-                kept: kept_pages,
+                kept: dictionary_len(image.coders) / READ_PIECE_LEN,
             },
-        })
+        }
     }
 
     /// Fill `buf` with the bytes of the image from `offset`.
@@ -192,7 +240,7 @@ impl<P: Read + Seek + 'static> ImageReader<P> {
         Ok(RunDecoder {
             stream: self.coders.decoder(packed).map_err(read_failure)?,
             recent: VecDeque::new(),
-            kept: clamp_len(self.coders.dictionary_len().into(), usize::MAX),
+            kept: dictionary_len(&self.coders),
             at: run.unpacked,
         })
     }
@@ -356,6 +404,11 @@ impl RunDecoder {
         }
         Ok(())
     }
+}
+
+/// The bytes of the dictionary of the decoder of a block with `coders`.
+fn dictionary_len(coders: &BlockCoders) -> usize {
+    clamp_len(coders.dictionary_len().into(), usize::MAX)
 }
 
 /// `len`, or `limit` when that is shorter.

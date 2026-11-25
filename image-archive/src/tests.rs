@@ -9,7 +9,7 @@ use std::rc::Rc;
 use sevenz_rust2::encoder_options::Lzma2Options;
 use sevenz_rust2::{ArchiveEntry, ArchiveWriter, SourceReader};
 
-use crate::{ArchiveError, Decoded, ImageArchive};
+use crate::{ArchiveError, Decoded, ImageArchive, ImageRanges};
 
 /// Bytes that differ from image to image, `len` of them.
 fn image_bytes(seed: u8, len: usize) -> Vec<u8> {
@@ -176,6 +176,35 @@ fn finding_the_runs_of_a_block_reads_it_in_pieces_as_long_as_the_dictionary() {
         .read_at(vendor.len() as u64 - 100, &mut last)
         .unwrap();
     assert_eq!(last, vendor[vendor.len() - 100..]);
+}
+
+#[test]
+fn a_reader_on_the_starts_that_a_walk_passed_reads_no_chunk_header_again() {
+    let images = [
+        ("system.img", image_bytes(1, 300_000)),
+        ("vendor.img", image_bytes(2, 200_000)),
+        ("odm.img", image_bytes(3, 1000)),
+    ];
+    let archive_bytes = split_archive(&images, usize::MAX)[0].get_ref().clone();
+    let archive = ImageArchive::open(vec![Cursor::new(archive_bytes.clone())]).unwrap();
+    let ImageRanges::FromBlockStart(mut walk) = archive.image_ranges("vendor").unwrap() else {
+        panic!("vendor.img does not end its block")
+    };
+    let block = walk.range();
+    let block_bytes = &archive_bytes[usize::try_from(block.start).unwrap()..];
+    let _needed_of_the_block: usize = walk.take(block_bytes).unwrap();
+    let starts = walk.walked_starts().unwrap();
+    let part = CountedPart::new(archive_bytes);
+    let read = Rc::clone(&part.read);
+
+    let mut reader = archive
+        .image_reader_from_walk(vec![part], "vendor", &starts)
+        .unwrap();
+
+    assert_eq!(read.get(), 0);
+    let mut last = vec![0; 100];
+    reader.read_at(200_000 - 100, &mut last).unwrap();
+    assert_eq!(last, images[1].1[200_000 - 100..]);
 }
 
 #[test]

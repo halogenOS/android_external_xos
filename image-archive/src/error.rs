@@ -34,8 +34,9 @@ pub enum ArchiveError {
         listed: u64,
         found: u32,
     },
-    /// The search read the whole block of the image and found no reset of
-    /// the dictionary from which the image decodes.
+    /// No reset of the dictionary from which the image decodes is known:
+    /// the search read the whole block of the image and found none, or the
+    /// walked starts handed in begin after the start of the image.
     NoDecoderStart { partition: String },
     /// A decoder start was handed in for an image whose block is not one
     /// LZMA2 stream, which does not have any reset of the dictionary to

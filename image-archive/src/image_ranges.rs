@@ -56,10 +56,9 @@ impl ImageArchive {
                     image.unpacked.start,
                 ))
             }
-            BlockDecoding::Lzma2Resets => ImageRanges::FromBlockStart(ForwardWalk::new(
-                image.packed,
-                Some(image.unpacked.end),
-            )),
+            BlockDecoding::Lzma2Resets => {
+                ImageRanges::FromBlockStart(ForwardWalk::new(image.packed, Some(image.unpacked)))
+            }
             BlockDecoding::EveryByte | BlockDecoding::BlockStartOnly => {
                 ImageRanges::FromBlockStart(ForwardWalk::new(image.packed, None))
             }

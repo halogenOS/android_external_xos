@@ -19,12 +19,14 @@
 //! or before the image, a [`DecoderStart`], and
 //! [`ImageArchive::extract_image_from`] decodes the image from there.
 //!
-//! [`ImageArchive::image_reader`] and [`ImageArchive::image_reader_from`]
-//! give an [`ImageReader`], which reads an image at any offset. In a block of
-//! one LZMA2 stream it decodes only from the last reset of the dictionary
-//! before the requested offset, in an uncompressed block it reads from the
-//! requested offset, and in a block of other coders it decodes from the start
-//! of the block.
+//! [`ImageArchive::image_reader`], [`ImageArchive::image_reader_from`] and
+//! [`ImageArchive::image_reader_from_walk`] give an [`ImageReader`], which
+//! reads an image at any offset. In a block of one LZMA2 stream it decodes
+//! only from the last reset of the dictionary before the requested offset, in
+//! an uncompressed block it reads from the requested offset, and in a block
+//! of other coders it decodes from the start of the block. The resets come
+//! from the chunk headers, which the reader reads itself, or from the
+//! [`WalkedStarts`] of the [`ForwardWalk`] that already read them.
 
 #![forbid(unsafe_code)]
 
@@ -44,7 +46,7 @@ use std::io::{self, BufReader, Read, Seek, Write};
 use sevenz_rust2::{Archive, Password};
 
 pub use error::ArchiveError;
-pub use forward_walk::ForwardWalk;
+pub use forward_walk::{ForwardWalk, WalkedStarts};
 pub use image_ranges::ImageRanges;
 pub use image_reader::ImageReader;
 pub use reset_search::{DecoderStart, PieceLen, ResetSearch};

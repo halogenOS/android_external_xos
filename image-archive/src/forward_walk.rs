@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: The halogenOS Project
 // SPDX-License-Identifier: GPL-3.0-only
 //! The bytes of a block from its start that an image needs, found while they
-//! arrive in one stream.
+//! arrive in one stream, and the resets of the dictionary among them.
 
 use std::ops::Range;
 
-use crate::ArchiveError;
+use serde::{Deserialize, Serialize};
+
 use crate::chunk_header::{ChunkStart, HEADER_LEN_MAX, read_chunk_start};
+use crate::{ArchiveError, DecoderStart};
 
 /// The bytes of a block from its start up to the end of the chunk with the
 /// last byte of an image. The walk reads the chunk headers of the LZMA2
@@ -25,11 +27,19 @@ pub struct ForwardWalk {
     chunks: Option<ChunkWalk>,
 }
 
+/// The decoder starts of an image that a complete [`ForwardWalk`] passed:
+/// the last reset of the dictionary at or before the image, and each later
+/// one up to the chunk with the last byte of the image, in their order.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct WalkedStarts(pub(crate) Vec<DecoderStart>);
+
 /// The walk from one chunk header to the next.
 #[derive(Clone)]
 struct ChunkWalk {
-    /// The unpacked offset in the block of the end of the image.
-    image_end: u64,
+    /// The offset of the block in the archive.
+    block_start: u64,
+    /// The unpacked bytes of the image in the block.
+    image: Range<u64>,
     /// The offset in the block of the next chunk header.
     next_chunk: u64,
     /// The bytes that the chunks before the next one decode to.
@@ -37,25 +47,29 @@ struct ChunkWalk {
     /// The bytes of the next chunk header that arrived at the end of the
     /// piece before.
     header_start: Vec<u8>,
+    /// The resets of the dictionary passed so far, from the last one at or
+    /// before the image on.
+    starts: Vec<DecoderStart>,
 }
 
 impl ForwardWalk {
     /// The walk over `block`, the bytes of a block in the archive, for the
-    /// image that ends at the unpacked offset `image_end` in the LZMA2
-    /// stream of the block. Without `image_end`, the walk needs the whole
-    /// block.
-    pub(crate) fn new(block: Range<u64>, image_end: Option<u64>) -> Self {
-        let needed = image_end.is_none().then(|| block.end - block.start);
+    /// image that lies at the unpacked bytes `image` of the LZMA2 stream of
+    /// the block. Without `image`, the walk needs the whole block.
+    pub(crate) fn new(block: Range<u64>, image: Option<Range<u64>>) -> Self {
+        let needed = image.is_none().then(|| block.end - block.start);
         Self {
-            block,
-            arrived: 0,
-            needed,
-            chunks: image_end.map(|image_end| ChunkWalk {
-                image_end,
+            chunks: image.map(|image| ChunkWalk {
+                block_start: block.start,
+                image,
                 next_chunk: 0,
                 unpacked_before: 0,
                 header_start: Vec::new(),
+                starts: Vec::new(),
             }),
+            block,
+            arrived: 0,
+            needed,
         }
     }
 
@@ -93,6 +107,14 @@ impl ForwardWalk {
     pub fn is_complete(&self) -> bool {
         self.needed == Some(self.arrived)
     }
+
+    /// The decoder starts of the image, once the walk is complete over an
+    /// LZMA2 stream.
+    #[must_use]
+    pub fn walked_starts(&self) -> Option<WalkedStarts> {
+        let chunks = self.chunks.as_ref().filter(|_| self.is_complete())?;
+        Some(WalkedStarts(chunks.starts.clone()))
+    }
 }
 
 impl ChunkWalk {
@@ -117,12 +139,27 @@ impl ChunkWalk {
                 ChunkStart::End | ChunkStart::Invalid => return Err(self.next_chunk),
             };
             let chunk_start = self.next_chunk;
+            if chunk.resets_dictionary {
+                self.pass_reset(DecoderStart {
+                    packed: self.block_start + chunk_start,
+                    unpacked: self.unpacked_before,
+                });
+            }
             self.next_chunk += chunk.span;
             self.unpacked_before += chunk.unpacked;
-            if self.unpacked_before >= self.image_end {
+            if self.unpacked_before >= self.image.end {
                 return Ok(Some(chunk_start + chunk.span));
             }
         }
         Ok(None)
+    }
+
+    /// Keep `reset` as a decoder start, in place of the ones before it when
+    /// it lies at or before the image.
+    fn pass_reset(&mut self, reset: DecoderStart) {
+        if reset.unpacked <= self.image.start {
+            self.starts.clear();
+        }
+        self.starts.push(reset);
     }
 }
