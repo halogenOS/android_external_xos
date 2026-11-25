@@ -7,6 +7,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 
 use crc32fast::Hasher;
+use serde::{Deserialize, Serialize};
 use sevenz_rust2::{ArchiveEntry, SIGNATURE_HEADER_SIZE};
 
 use crate::block_coders::{BlockCoders, BlockDecoding};
@@ -56,26 +57,26 @@ impl ImageArchive {
                     image.unpacked.start,
                 ))
             }
-            BlockDecoding::Lzma2Resets => {
-                ImageRanges::FromBlockStart(ForwardWalk::new(image.packed, Some(image.unpacked)))
-            }
+            BlockDecoding::Lzma2Resets => ImageRanges::FromBlockStart(ForwardWalk::new(
+                partition,
+                image.packed,
+                Some(image.unpacked),
+            )),
             BlockDecoding::EveryByte | BlockDecoding::BlockStartOnly => {
-                ImageRanges::FromBlockStart(ForwardWalk::new(image.packed, None))
+                ImageRanges::FromBlockStart(ForwardWalk::new(partition, image.packed, None))
             }
         })
     }
 
-    /// Write the image of `partition`, decoded from `parts` from `start`, to
-    /// `sink`, and hand `progress` how far the decoder has come after each
-    /// piece. Returns the number of bytes written.
+    /// Write the image that `start` was found for, decoded from `parts` from
+    /// `start`, to `sink`, and hand `progress` how far the decoder has come
+    /// after each piece. Returns the number of bytes written.
     ///
     /// # Errors
     ///
     /// [`ArchiveError::ImageDiffers`] when the CRC32 of the decoded image
-    /// differs from the one in the archive, so `start` was no reset,
-    /// [`ArchiveError::DecoderStartOutsideLzma2Stream`] when the block of the
-    /// image is not one LZMA2 stream, and otherwise as
-    /// [`extract_image`](Self::extract_image) fails.
+    /// differs from the one in the archive, so `start` was no reset, and
+    /// otherwise as [`extract_image`](Self::extract_image) fails.
     ///
     /// # Panics
     ///
@@ -84,23 +85,19 @@ impl ImageArchive {
     pub fn extract_image_from<P: Read + Seek>(
         &self,
         parts: Vec<P>,
-        partition: &str,
-        start: DecoderStart,
+        start: &DecoderStart,
         sink: &mut dyn Write,
         progress: &mut dyn FnMut(Decoded),
     ) -> Result<u64, ArchiveError> {
-        let (image, start) = self.image_from_start(partition, start)?;
-        image.decode(parts, partition, start, sink, progress)
+        let image = self.image_from_start(start)?;
+        image.decode(parts, &start.partition, start.position, sink, progress)
     }
 
-    /// Where the image of `partition` lies in its block, and the position in
-    /// the stream of the block from which `start` decodes.
+    /// Where the image that `start` was found for lies in its block.
     ///
     /// # Errors
     ///
-    /// As [`image_in_block`](Self::image_in_block) fails, and
-    /// [`ArchiveError::DecoderStartOutsideLzma2Stream`] when the block of the
-    /// image is not one LZMA2 stream.
+    /// As [`image_in_block`](Self::image_in_block) fails.
     ///
     /// # Panics
     ///
@@ -108,26 +105,14 @@ impl ImageArchive {
     /// by the [`ResetSearch`] of the image does.
     pub(crate) fn image_from_start(
         &self,
-        partition: &str,
-        start: DecoderStart,
-    ) -> Result<(ImageInBlock<'_>, StreamPosition), ArchiveError> {
-        let image = self.image_in_block(partition)?;
-        if !matches!(image.coders.decoding(), BlockDecoding::Lzma2Resets) {
-            return Err(ArchiveError::DecoderStartOutsideLzma2Stream {
-                partition: partition.to_owned(),
-            });
-        }
+        start: &DecoderStart,
+    ) -> Result<ImageInBlock<'_>, ArchiveError> {
+        let image = self.image_in_block(&start.partition)?;
         assert!(
-            start.unpacked <= image.unpacked.start,
+            start.position.unpacked <= image.unpacked.start,
             "a decoder start lies at or before its image"
         );
-        Ok((
-            image,
-            StreamPosition {
-                packed: start.packed,
-                unpacked: start.unpacked,
-            },
-        ))
+        Ok(image)
     }
 
     /// Where the image of `partition` lies in its block.
@@ -241,7 +226,7 @@ impl ImageInBlock<'_> {
 }
 
 /// A position in the packed stream of a block.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(crate) struct StreamPosition {
     /// The offset in the archive.
     pub(crate) packed: u64,

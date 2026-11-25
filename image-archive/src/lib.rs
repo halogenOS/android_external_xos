@@ -63,7 +63,7 @@ const READ_PIECE_LEN: usize = 64 * 1024;
 const IMAGE_SUFFIX: &str = ".img";
 
 /// How far the decoder has come towards the end of an image: `done` of the
-/// `total` bytes that the block of the image holds up to its end.
+/// `total` bytes that the block contains up to the end of the image.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Decoded {
     pub done: u64,
@@ -108,8 +108,8 @@ impl ImageArchive {
     ///
     /// # Errors
     ///
-    /// [`ArchiveError::ImageMissing`] when the archive has no image of
-    /// `partition` with data.
+    /// [`ArchiveError::ImageMissing`] when the archive does not contain an
+    /// image of `partition` with data.
     pub fn image_len(&self, partition: &str) -> Result<u64, ArchiveError> {
         let (index, _) = self.image_entry(partition)?;
         Ok(self.archive.files[index].size())
@@ -123,7 +123,8 @@ impl ImageArchive {
     ///
     /// # Errors
     ///
-    /// [`ArchiveError`] when the archive has no such image, when the block
+    /// [`ArchiveError`] when the archive does not contain such an image, when
+    /// the block
     /// of the image uses a coder that the reader cannot decode, when a part
     /// cannot be read, when the block cannot be decoded or the image does
     /// not match its CRC32, and when `sink` fails.
@@ -183,7 +184,7 @@ fn copy_entry(
     }
 }
 
-/// The failure of a read of decoded data: a part that could not be read,
+/// The failure to read decoded data: a part that could not be read,
 /// or data that does not decode.
 fn read_failure(error: io::Error) -> ArchiveError {
     match error.downcast::<PartUnreadable>() {

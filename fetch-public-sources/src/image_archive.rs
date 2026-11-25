@@ -182,7 +182,7 @@ impl ImageArchive {
                     for start in search.read_piece(piece) {
                         let decoded =
                             self.extract(path, &unpacking, |archive, parts, sink, progress| {
-                                archive.extract_image_from(parts, partition, start, sink, progress)
+                                archive.extract_image_from(parts, &start, sink, progress)
                             });
                         match decoded {
                             // The search goes on before a start from which the image does not
@@ -306,7 +306,9 @@ impl<'a> ArchiveFile<'a> {
     pub(crate) fn named_by(path: &'a str) -> Self {
         match path.split_once('/') {
             None => Self::WholeImage { partition: path },
-            Some((partition, _)) if partition == ROOT_PARTITION => Self::InImage { partition, path },
+            Some((partition, _)) if partition == ROOT_PARTITION => {
+                Self::InImage { partition, path }
+            }
             Some((partition, path)) => Self::InImage { partition, path },
         }
     }

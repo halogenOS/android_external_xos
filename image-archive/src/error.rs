@@ -15,7 +15,7 @@ pub enum ArchiveError {
     /// The block of the image of the partition uses a coder, given by its
     /// method ID, that the reader cannot decode.
     CoderUndecodable { partition: String, coder: Vec<u8> },
-    /// The archive has no image of the partition with data.
+    /// The archive does not contain an image of the partition with data.
     ImageMissing { partition: String },
     /// A part of the archive cannot be read.
     Read(io::Error),
@@ -24,8 +24,8 @@ pub enum ArchiveError {
     Data(io::Error),
     /// The sink failed to store the image.
     Write(io::Error),
-    /// The LZMA2 stream of a block has no chunk header at `offset` in the
-    /// archive, where the chunk before it ends.
+    /// The LZMA2 stream of a block does not have a chunk header at `offset`
+    /// in the archive, where the chunk before it ends.
     ChunkHeader { offset: u64 },
     /// The image decoded from a decoder start has another CRC32 than the
     /// one that the archive lists.
@@ -38,10 +38,6 @@ pub enum ArchiveError {
     /// the search read the whole block of the image and found none, or the
     /// walked starts handed in begin after the start of the image.
     NoDecoderStart { partition: String },
-    /// A decoder start was handed in for an image whose block is not one
-    /// LZMA2 stream, which does not have any reset of the dictionary to
-    /// start from.
-    DecoderStartOutsideLzma2Stream { partition: String },
 }
 
 impl fmt::Display for ArchiveError {
@@ -61,15 +57,15 @@ impl fmt::Display for ArchiveError {
                 ),
             },
             Self::ImageMissing { partition } => {
-                write!(f, "the archive has no image {partition}.img")
+                write!(f, "the archive does not contain the image {partition}.img")
             }
             Self::Read(source) => write!(f, "the archive cannot be read: {source}"),
             Self::Data(source) => write!(f, "the data of the archive is damaged: {source}"),
             Self::Write(source) => write!(f, "the image cannot be written: {source}"),
             Self::ChunkHeader { offset } => write!(
                 f,
-                "the archive has no LZMA2 chunk header at byte {offset}, where the chunk before \
-                 it ends"
+                "the archive does not have an LZMA2 chunk header at byte {offset}, where the \
+                 chunk before it ends"
             ),
             Self::ImageDiffers {
                 partition,
@@ -82,13 +78,8 @@ impl fmt::Display for ArchiveError {
             ),
             Self::NoDecoderStart { partition } => write!(
                 f,
-                "the block of {partition}.img has no reset of the dictionary from which the image \
-                 decodes"
-            ),
-            Self::DecoderStartOutsideLzma2Stream { partition } => write!(
-                f,
-                "the block of {partition}.img is not one LZMA2 stream, so it does not have a reset \
-                 of the dictionary for a decoder to start from"
+                "the block of {partition}.img does not have a reset of the dictionary from which \
+                 the image decodes"
             ),
         }
     }
@@ -103,8 +94,7 @@ impl Error for ArchiveError {
             | Self::ImageMissing { .. }
             | Self::ChunkHeader { .. }
             | Self::ImageDiffers { .. }
-            | Self::NoDecoderStart { .. }
-            | Self::DecoderStartOutsideLzma2Stream { .. } => None,
+            | Self::NoDecoderStart { .. } => None,
         }
     }
 }

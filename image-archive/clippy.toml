@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
-# `..` keeps the default names. The other names say nothing about what a binding contains.
+# With `..`, the list also contains the default names of clippy. The other names do not show what a binding contains.
 disallowed-names = ["..", "util", "utils", "misc", "helper", "helpers"]
 # The installer page builds this crate for wasm32-unknown-unknown, where these calls panic at run
 # time. A caller on a platform that has them hands them in.

@@ -35,16 +35,14 @@ impl ImageArchive {
         ImageReader::open(parts, &image, start)
     }
 
-    /// The image of `partition` in `parts`, read at any offset, decoded from
-    /// `start` in a block of one LZMA2 stream.
+    /// The image that `start` was found for, in `parts`, read at any offset,
+    /// decoded from `start`.
     ///
     /// # Errors
     ///
     /// [`ArchiveError::ImageMissing`] when the archive does not contain such
     /// an image, [`ArchiveError::CoderUndecodable`] when its block uses a
-    /// coder that the reader cannot decode,
-    /// [`ArchiveError::DecoderStartOutsideLzma2Stream`] when the block of the
-    /// image is not one LZMA2 stream, [`ArchiveError::Read`] when a part
+    /// coder that the reader cannot decode, [`ArchiveError::Read`] when a part
     /// cannot be read, and [`ArchiveError::ChunkHeader`] when the stream from
     /// `start` up to the end of the image does not have a chunk header where
     /// the chunk before it ends.
@@ -56,57 +54,45 @@ impl ImageArchive {
     pub fn image_reader_from<P: Read + Seek + 'static>(
         &self,
         parts: Vec<P>,
-        partition: &str,
-        start: DecoderStart,
+        start: &DecoderStart,
     ) -> Result<ImageReader<P>, ArchiveError> {
-        let (image, start) = self.image_from_start(partition, start)?;
-        ImageReader::open(parts, &image, start)
+        let image = self.image_from_start(start)?;
+        ImageReader::open(parts, &image, start.position)
     }
 
-    /// The image of `partition` in `parts`, read at any offset, decoded from
-    /// `starts`, the decoder starts that the [`ForwardWalk`](crate::ForwardWalk)
-    /// of the image passed, so that the reader reads no chunk header again.
+    /// The image that `starts` were found for, in `parts`, read at any
+    /// offset, decoded from `starts`, the decoder starts that the
+    /// [`ForwardWalk`](crate::ForwardWalk) of the image passed, so that the
+    /// reader reads no chunk header again.
     ///
     /// # Errors
     ///
     /// [`ArchiveError::ImageMissing`] when the archive does not contain such
     /// an image, [`ArchiveError::CoderUndecodable`] when its block uses a
-    /// coder that the reader cannot decode,
-    /// [`ArchiveError::DecoderStartOutsideLzma2Stream`] when the block of the
-    /// image is not one LZMA2 stream, [`ArchiveError::NoDecoderStart`] when
+    /// coder that the reader cannot decode, [`ArchiveError::NoDecoderStart`] when
     /// `starts` begin after the start of the image, and [`ArchiveError::Read`]
     /// when a part cannot be read.
     pub fn image_reader_from_walk<P: Read + Seek + 'static>(
         &self,
         parts: Vec<P>,
-        partition: &str,
         starts: &WalkedStarts,
     ) -> Result<ImageReader<P>, ArchiveError> {
-        let image = self.image_in_block(partition)?;
-        if !matches!(image.coders.decoding(), BlockDecoding::Lzma2Resets) {
-            return Err(ArchiveError::DecoderStartOutsideLzma2Stream {
-                partition: partition.to_owned(),
-            });
-        }
+        let image = self.image_in_block(&starts.partition)?;
         if starts
-            .0
+            .positions
             .first()
             .is_none_or(|first| first.unpacked > image.unpacked.start)
         {
             return Err(ArchiveError::NoDecoderStart {
-                partition: partition.to_owned(),
+                partition: starts.partition.clone(),
             });
         }
-        let runs = starts
-            .0
-            .iter()
-            .map(|start| StreamPosition {
-                packed: start.packed,
-                unpacked: start.unpacked,
-            })
-            .collect();
         let parts = JoinedParts::new(parts).map_err(read_failure)?;
-        Ok(ImageReader::on_runs(parts, &image, Runs::Listed(runs)))
+        Ok(ImageReader::on_runs(
+            parts,
+            &image,
+            Runs::Listed(starts.positions.clone()),
+        ))
     }
 }
 
@@ -188,11 +174,11 @@ impl<P: Read + Seek + 'static> ImageReader<P> {
     ///
     /// # Panics
     ///
-    /// When `buf` reaches past the end of the image.
+    /// When `buf` extends past the end of the image.
     pub fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<(), ArchiveError> {
         assert!(
             self.image.start + offset + buf.len() as u64 <= self.image.end,
-            "a read reaches past the end of its image"
+            "a request extends past the end of the image"
         );
         let mut filled = 0;
         while filled < buf.len() {

@@ -78,7 +78,7 @@ impl<P> Seek for JoinedParts<P> {
 }
 
 /// A part that could not be read, told apart by its type from data that
-/// the decoder refuses, as both arrive as an `io::Error`.
+/// the decoder fails, as both arrive as an `io::Error`.
 #[derive(Debug)]
 pub(crate) struct PartUnreadable(pub(crate) io::Error);
 

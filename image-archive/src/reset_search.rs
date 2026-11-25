@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ArchiveError;
 use crate::chunk_header::{CHUNK_SPAN_MAX, Chunk, ChunkStart, END, read_chunk_start};
+use crate::image_ranges::StreamPosition;
 
 /// How long one piece of the backward read takes to arrive at the speed of
 /// the piece before. The search reads at most one piece more than it needs,
@@ -29,13 +30,14 @@ use crate::chunk_header::{CHUNK_SPAN_MAX, Chunk, ChunkStart, END, read_chunk_sta
 /// pieces need fewer requests for the same bytes.
 const PIECE_TIME: Duration = Duration::from_secs(2);
 
-/// A position in an LZMA2 stream from which a decoder can start.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+/// A position in the LZMA2 stream of the block of an image from which a
+/// decoder can start.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DecoderStart {
-    /// The offset of the chunk that resets the dictionary in the archive.
-    pub(crate) packed: u64,
-    /// The unpacked offset of the chunk in its block.
-    pub(crate) unpacked: u64,
+    /// The partition of the image whose block the position lies in.
+    pub(crate) partition: String,
+    /// The chunk that resets the dictionary.
+    pub(crate) position: StreamPosition,
 }
 
 /// The search for a [`DecoderStart`] at or before an image that ends with
@@ -53,8 +55,8 @@ pub struct ResetSearch {
     /// The positions from which the walk over the chunk headers ends at the
     /// end of the block, each with the bytes that the chunks from there on
     /// decode to, in ascending order. Only the positions up to one chunk
-    /// span after `read_from` are kept, since no chunk before reaches
-    /// further.
+    /// span after `read_from` are kept, since no chunk before the span
+    /// extends into it.
     walks_to_end: VecDeque<(u64, u64)>,
 }
 
@@ -106,14 +108,14 @@ impl ResetSearch {
     ///
     /// # Panics
     ///
-    /// When `piece` reaches before the start of the block, which no piece
+    /// When `piece` extends before the start of the block, which no piece
     /// given by [`next_piece`](Self::next_piece) does.
     pub fn read_piece(&mut self, piece: Vec<u8>) -> Vec<DecoderStart> {
         let piece_len = piece.len();
         let start = self.read_from - piece_len as u64;
         assert!(
             start >= self.block.start,
-            "a piece reaches before its block"
+            "a piece extends before its block"
         );
         let mut bytes = piece;
         bytes.extend_from_slice(&self.after_piece);
@@ -146,8 +148,11 @@ impl ResetSearch {
                 && decodes_alone(rest, chunk)
             {
                 starts.push(DecoderStart {
-                    packed: position,
-                    unpacked,
+                    partition: self.partition.clone(),
+                    position: StreamPosition {
+                        packed: position,
+                        unpacked,
+                    },
                 });
             }
         }

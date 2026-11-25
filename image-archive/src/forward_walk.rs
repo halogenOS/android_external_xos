@@ -7,8 +7,9 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
+use crate::ArchiveError;
 use crate::chunk_header::{ChunkStart, HEADER_LEN_MAX, read_chunk_start};
-use crate::{ArchiveError, DecoderStart};
+use crate::image_ranges::StreamPosition;
 
 /// The bytes of a block from its start up to the end of the chunk with the
 /// last byte of an image. The walk reads the chunk headers of the LZMA2
@@ -17,6 +18,8 @@ use crate::{ArchiveError, DecoderStart};
 /// it was made from, for a stream that sends the same bytes again.
 #[derive(Clone)]
 pub struct ForwardWalk {
+    /// The partition of the image.
+    partition: String,
     /// The bytes of the block in the archive.
     block: Range<u64>,
     /// The bytes of the block handed in so far.
@@ -31,7 +34,12 @@ pub struct ForwardWalk {
 /// the last reset of the dictionary at or before the image, and each later
 /// one up to the chunk with the last byte of the image, in their order.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct WalkedStarts(pub(crate) Vec<DecoderStart>);
+pub struct WalkedStarts {
+    /// The partition of the image.
+    pub(crate) partition: String,
+    /// The chunks that reset the dictionary.
+    pub(crate) positions: Vec<StreamPosition>,
+}
 
 /// The walk from one chunk header to the next.
 #[derive(Clone)]
@@ -49,14 +57,15 @@ struct ChunkWalk {
     header_start: Vec<u8>,
     /// The resets of the dictionary passed so far, from the last one at or
     /// before the image on.
-    starts: Vec<DecoderStart>,
+    starts: Vec<StreamPosition>,
 }
 
 impl ForwardWalk {
     /// The walk over `block`, the bytes of a block in the archive, for the
-    /// image that lies at the unpacked bytes `image` of the LZMA2 stream of
-    /// the block. Without `image`, the walk needs the whole block.
-    pub(crate) fn new(block: Range<u64>, image: Option<Range<u64>>) -> Self {
+    /// image of `partition` that lies at the unpacked bytes `image` of the
+    /// LZMA2 stream of the block. Without `image`, the walk needs the whole
+    /// block.
+    pub(crate) fn new(partition: &str, block: Range<u64>, image: Option<Range<u64>>) -> Self {
         let needed = image.is_none().then(|| block.end - block.start);
         Self {
             chunks: image.map(|image| ChunkWalk {
@@ -67,6 +76,7 @@ impl ForwardWalk {
                 header_start: Vec::new(),
                 starts: Vec::new(),
             }),
+            partition: partition.to_owned(),
             block,
             arrived: 0,
             needed,
@@ -113,7 +123,10 @@ impl ForwardWalk {
     #[must_use]
     pub fn walked_starts(&self) -> Option<WalkedStarts> {
         let chunks = self.chunks.as_ref().filter(|_| self.is_complete())?;
-        Some(WalkedStarts(chunks.starts.clone()))
+        Some(WalkedStarts {
+            partition: self.partition.clone(),
+            positions: chunks.starts.clone(),
+        })
     }
 }
 
@@ -140,7 +153,7 @@ impl ChunkWalk {
             };
             let chunk_start = self.next_chunk;
             if chunk.resets_dictionary {
-                self.pass_reset(DecoderStart {
+                self.pass_reset(StreamPosition {
                     packed: self.block_start + chunk_start,
                     unpacked: self.unpacked_before,
                 });
@@ -156,7 +169,7 @@ impl ChunkWalk {
 
     /// Keep `reset` as a decoder start, in place of the ones before it when
     /// it lies at or before the image.
-    fn pass_reset(&mut self, reset: DecoderStart) {
+    fn pass_reset(&mut self, reset: StreamPosition) {
         if reset.unpacked <= self.image.start {
             self.starts.clear();
         }
