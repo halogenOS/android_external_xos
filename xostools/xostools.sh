@@ -352,8 +352,8 @@ function read_custom_version() {
 # The checksum line names the file without its directory
 function write_sha256sum() {
     local sum
-    sum=$(cd "$(dirname "$1")" > /dev/null && sha256sum "$(basename "$1")") || return $?
-    echo "$sum" > "$1.sha256sum"
+    sum=$(sha256sum < "$1") || return $?
+    echo "${sum%% *}  $(basename "$1")" > "$1.sha256sum"
 }
 
 function emu() {
