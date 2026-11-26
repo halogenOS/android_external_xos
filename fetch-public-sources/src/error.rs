@@ -278,14 +278,18 @@ pub(crate) enum DeclarationFault {
     DuplicateFilegroup(ModuleReference),
     /// No filegroup of the directories read has the name of a delta.
     UnknownFilegroup(ModuleReference),
-    /// The filegroup of a delta lists more or fewer files than one, or no list of strings.
+    /// The filegroup of a delta lists more or fewer files than one.
     FilegroupNotOneFile(ModuleReference),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) enum PropertyFault {
     Missing,
     NotString,
+    NotStringList,
+    NoDirectory,
+    NotPackageDirectory,
+    Select,
     NotMap,
     NotSha256,
     NotSize,
@@ -305,6 +309,21 @@ impl fmt::Display for DeclarationError {
                 let fault = match fault {
                     PropertyFault::Missing => "is missing",
                     PropertyFault::NotString => "is not a string",
+                    PropertyFault::NotStringList => "is not a list of strings",
+                    PropertyFault::NoDirectory => {
+                        "lists no directory. Leave it out to cover the whole package"
+                    }
+                    PropertyFault::NotPackageDirectory => {
+                        "lists a path that is no directory below the package, such as \
+                         proprietary. Write each directory relative to the package, with names \
+                         joined by single slashes, without . or .., a slash at the end or white \
+                         space"
+                    }
+                    PropertyFault::Select => {
+                        "is a select(), whose value depends on the configuration of the build, \
+                         which fetch-public-sources does not know. Write the value without \
+                         select()"
+                    }
                     PropertyFault::NotMap => "is not a map",
                     PropertyFault::NotSha256 => "is not 64 lowercase hexadecimal digits",
                     PropertyFault::NotSize => "is not a length in bytes",

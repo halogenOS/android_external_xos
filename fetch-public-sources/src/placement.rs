@@ -147,10 +147,10 @@ pub(crate) fn write_deltas(cache: &Cache, declarations: &Declarations) -> Result
     Ok(())
 }
 
-/// Place every file of the default source of `package` at its path in the package, except the
-/// files that the checkout tracks, the files whose own declaration names their public copy, and
-/// the files of the repository of the source, such as `.gitattributes`, whose names start with
-/// a dot.
+/// Place every file of the default source of `package` that the source covers at its path in the
+/// package, except the files that the checkout tracks, the files whose own declaration names their
+/// public copy, and the files of the repository of the source, such as `.gitattributes`, whose
+/// names start with a dot.
 pub(crate) fn place_package_files(
     cache: &Cache,
     declarations: &Declarations,
@@ -177,7 +177,8 @@ pub(crate) fn place_package_files(
         .files()?
         .into_iter()
         .filter(|entry| {
-            !is_repository_file(&entry.path)
+            package.coverage.covers(&entry.path)
+                && !is_repository_file(&entry.path)
                 && !ours.contains(&entry.path)
                 && !declarations
                     .files

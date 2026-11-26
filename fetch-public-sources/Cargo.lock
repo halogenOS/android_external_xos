@@ -14,8 +14,7 @@ dependencies = [
 [[package]]
 name = "android_bp"
 version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1727448f93bcbbd5002f2de4a45de304e21ccb1cf315016726e02e593ede01d0"
+source = "git+https://git.halogenos.org/halogenOS/android_external_android_bp?rev=376406c32e6a6054ed28fd06a78bba21d16e506f#376406c32e6a6054ed28fd06a78bba21d16e506f"
 dependencies = [
  "nom",
 ]

@@ -10,12 +10,15 @@
 //! order, each one of `replace_needed: [from, to]`, `add_needed: library`, `set_soname: soname`,
 //! `binary_regex_replace: [pattern, replacement]`, `regex_replace: [pattern, replacement]` and
 //! `add_line_if_missing: line`.
+//! The `default_public_source_dirs` of a package limit its default source to the files in them.
+//! A property that the tool reads cannot be a `select()`, whose value depends on the configuration
+//! of the build. Every other property can.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 
 use android_bp::{BluePrint, Module, Value};
@@ -29,6 +32,9 @@ const BLUEPRINT_FILE: &str = "Android.bp";
 /// The properties of a prebuilt module that name its prebuilt file, one of which is next to its
 /// `public_source` property.
 const PREBUILT_FILE_PROPERTIES: [&str; 4] = ["srcs", "src", "apk", "jars"];
+
+/// The property of a filegroup that lists its files.
+const FILEGROUP_FILES: &str = "srcs";
 
 /// The module types that declare public sources, and those that a delta file is found through.
 /// Every other module can have the `public_source` property of a prebuilt module.
@@ -105,6 +111,13 @@ enum DeltaLocation {
     Filegroup(ModuleReference),
 }
 
+/// A filegroup of a namespace, declared in the Android.bp file `blueprint`, with the files that its
+/// `srcs` lists.
+struct Filegroup {
+    blueprint: PathBuf,
+    srcs: Result<Vec<PathBuf>, PropertyFault>,
+}
+
 /// A declared file whose delta file is the one file of a filegroup, which may be in a directory
 /// read later.
 struct FilegroupDelta {
@@ -157,6 +170,52 @@ impl DeclaredFile {
 pub(crate) struct DefaultSource {
     pub(crate) dir: PathBuf,
     pub(crate) source: String,
+    pub(crate) coverage: Coverage,
+}
+
+/// The files of a package that its default source covers, as Soong decides it.
+pub(crate) enum Coverage {
+    /// Every file, where the package sets no `default_public_source_dirs`.
+    WholePackage,
+    /// The files in the `default_public_source_dirs` of the package, at least one.
+    Directories(Vec<PackageDirectory>),
+}
+
+impl Coverage {
+    /// Whether the default source covers the file at `path` in the package.
+    pub(crate) fn covers(&self, path: &Path) -> bool {
+        match self {
+            Self::WholePackage => true,
+            Self::Directories(dirs) => dirs.iter().any(|dir| dir.holds(path)),
+        }
+    }
+}
+
+/// A directory below a package, relative to it, as Soong accepts it in
+/// `default_public_source_dirs`: names joined by single slashes, none of them `.` or `..`, and
+/// without white space.
+pub(crate) struct PackageDirectory(PathBuf);
+
+impl PackageDirectory {
+    fn parse(text: &str) -> Option<Self> {
+        let path = Path::new(text);
+        let names: Vec<&str> = path
+            .components()
+            .map(|component| match component {
+                Component::Normal(name) => name.to_str(),
+                _ => None,
+            })
+            .collect::<Option<_>>()?;
+        let is_directory =
+            !names.is_empty() && names.join("/") == text && !text.chars().any(char::is_whitespace);
+        is_directory.then(|| Self(path.to_owned()))
+    }
+
+    /// Whether the file at `path` in the package is inside the directory.
+    fn holds(&self, path: &Path) -> bool {
+        path.strip_prefix(&self.0)
+            .is_ok_and(|rest| !rest.as_os_str().is_empty())
+    }
 }
 
 /// Every declaration in the Android.bp files below some directories.
@@ -167,8 +226,7 @@ pub(crate) struct Declarations {
     pub(crate) packages: Vec<DefaultSource>,
     /// The directories of the namespaces.
     namespaces: Vec<PathBuf>,
-    /// The files of each filegroup of a namespace, unknown where its `srcs` is no list of strings.
-    filegroups: BTreeMap<ModuleReference, Option<Vec<PathBuf>>>,
+    filegroups: BTreeMap<ModuleReference, Filegroup>,
     filegroup_deltas: Vec<FilegroupDelta>,
 }
 
@@ -186,23 +244,34 @@ impl Declarations {
     /// Set the delta file of every declared file whose delta is the one file of a filegroup.
     fn find_filegroup_deltas(&mut self) -> Result<(), DeclarationError> {
         for delta in std::mem::take(&mut self.filegroup_deltas) {
-            let file = match self.filegroups.get(&delta.filegroup) {
-                Some(Some(files)) => match files.as_slice() {
-                    [file] => Ok(file.clone()),
-                    _ => Err(DeclarationFault::FilegroupNotOneFile(delta.filegroup)),
-                },
-                Some(None) => Err(DeclarationFault::FilegroupNotOneFile(delta.filegroup)),
-                None => Err(DeclarationFault::UnknownFilegroup(delta.filegroup)),
-            }
-            .map_err(|fault| DeclarationError {
-                file: delta.blueprint,
-                fault,
-            })?;
+            let file = self.filegroup_file(&delta)?;
             if let Some(declared) = self.files.get_mut(&delta.tree) {
                 declared.delta = Some(file);
             }
         }
         Ok(())
+    }
+
+    /// The one file of the filegroup that `delta` names.
+    fn filegroup_file(&self, delta: &FilegroupDelta) -> Result<PathBuf, DeclarationError> {
+        let at_delta = |fault| DeclarationError {
+            file: delta.blueprint.clone(),
+            fault,
+        };
+        let filegroup = self
+            .filegroups
+            .get(&delta.filegroup)
+            .ok_or_else(|| at_delta(DeclarationFault::UnknownFilegroup(delta.filegroup.clone())))?;
+        let files = filegroup.srcs.as_ref().map_err(|fault| DeclarationError {
+            file: filegroup.blueprint.clone(),
+            fault: property_fault(FILEGROUP_FILES, *fault),
+        })?;
+        match files.as_slice() {
+            [file] => Ok(file.clone()),
+            _ => Err(at_delta(DeclarationFault::FilegroupNotOneFile(
+                delta.filegroup.clone(),
+            ))),
+        }
     }
 
     fn read_dir(&mut self, dir: &Path) -> Result<(), DeclarationError> {
@@ -274,6 +343,7 @@ impl Declarations {
                     self.packages.push(DefaultSource {
                         dir: dir.to_owned(),
                         source: source.to_owned(),
+                        coverage: properties.coverage("default_public_source_dirs")?,
                     });
                 }
                 Ok(())
@@ -301,19 +371,18 @@ impl Declarations {
             namespace: namespace.to_owned(),
             name: properties.required_string("name")?.to_owned(),
         };
-        let files = match properties.value("srcs") {
-            Some(Value::Array(srcs)) => srcs
-                .iter()
-                .map(|src| match src {
-                    Value::String(src) => Some(dir.join(src)),
-                    _ => None,
-                })
-                .collect(),
-            _ => None,
-        };
+        let srcs = properties.raw_strings(FILEGROUP_FILES).map(|srcs| {
+            srcs.into_iter()
+                .flatten()
+                .map(|src| dir.join(src))
+                .collect()
+        });
         match self.filegroups.entry(filegroup) {
             Entry::Vacant(entry) => {
-                let _added = entry.insert(files);
+                let _added = entry.insert(Filegroup {
+                    blueprint: dir.join(BLUEPRINT_FILE),
+                    srcs,
+                });
                 Ok(())
             }
             Entry::Occupied(entry) => {
@@ -398,16 +467,51 @@ impl Declarations {
 struct Properties<'a>(&'a HashMap<String, Value>);
 
 impl<'a> Properties<'a> {
-    fn value(self, name: &str) -> Option<&'a Value> {
-        self.0.get(name)
+    fn value(self, name: &str) -> Result<Option<&'a Value>, DeclarationFault> {
+        self.0
+            .get(name)
+            .map(|value| unconfigured(value).map_err(|fault| property_fault(name, fault)))
+            .transpose()
     }
 
     fn string(self, name: &str) -> Result<Option<&'a str>, DeclarationFault> {
-        match self.value(name) {
+        match self.value(name)? {
             None => Ok(None),
             Some(Value::String(text)) => Ok(Some(text)),
             Some(_) => Err(property_fault(name, PropertyFault::NotString)),
         }
+    }
+
+    fn strings(self, name: &str) -> Result<Option<Vec<&'a str>>, DeclarationFault> {
+        self.raw_strings(name)
+            .map_err(|fault| property_fault(name, fault))
+    }
+
+    /// The strings that the list `name` has, `None` where it is not set. Fails with the fault of
+    /// the value alone, for a caller that reports it later.
+    fn raw_strings(self, name: &str) -> Result<Option<Vec<&'a str>>, PropertyFault> {
+        self.0
+            .get(name)
+            .map(|value| unconfigured(value).and_then(string_list))
+            .transpose()
+    }
+
+    /// The files of the package that `name`, its `default_public_source_dirs`, limits the default
+    /// source to.
+    fn coverage(self, name: &str) -> Result<Coverage, DeclarationFault> {
+        let Some(dirs) = self.strings(name)? else {
+            return Ok(Coverage::WholePackage);
+        };
+        if dirs.is_empty() {
+            return Err(property_fault(name, PropertyFault::NoDirectory));
+        }
+        dirs.into_iter()
+            .map(|dir| {
+                PackageDirectory::parse(dir)
+                    .ok_or_else(|| property_fault(name, PropertyFault::NotPackageDirectory))
+            })
+            .collect::<Result<_, _>>()
+            .map(Coverage::Directories)
     }
 
     fn required_string(self, name: &str) -> Result<&'a str, DeclarationFault> {
@@ -425,7 +529,7 @@ impl<'a> Properties<'a> {
     }
 
     fn size(self, name: &str) -> Result<Option<u64>, DeclarationFault> {
-        match self.value(name) {
+        match self.value(name)? {
             None => Ok(None),
             Some(Value::Integer(size)) => u64::try_from(*size)
                 .map(Some)
@@ -435,7 +539,7 @@ impl<'a> Properties<'a> {
     }
 
     fn map(self, name: &str) -> Result<Option<Properties<'a>>, DeclarationFault> {
-        match self.value(name) {
+        match self.value(name)? {
             None => Ok(None),
             Some(Value::Map(map)) => Ok(Some(Properties(map))),
             Some(_) => Err(property_fault(name, PropertyFault::NotMap)),
@@ -454,7 +558,7 @@ impl<'a> Properties<'a> {
             return Ok(SourceLocation::OtaPackage);
         }
         let name = "image_archive_parts";
-        let Some(Value::Array(parts)) = self.value(name) else {
+        let Some(Value::Array(parts)) = self.value(name)? else {
             return Err(DeclarationFault::NoLocation);
         };
         if parts.is_empty() {
@@ -521,12 +625,14 @@ impl<'a> Properties<'a> {
     fn fixups(self) -> Result<Vec<Fixup>, DeclarationFault> {
         let name = "fixups";
         let not_fixups = || property_fault(name, PropertyFault::NotFixups);
-        match self.value(name) {
+        match self.value(name)? {
             None => Ok(Vec::new()),
             Some(Value::Array(fixups)) => fixups
                 .iter()
                 .map(|fixup| match fixup {
-                    Value::Map(map) => Properties(map).fixup().ok_or_else(not_fixups),
+                    Value::Map(map) => Properties(map)
+                        .fixup()
+                        .map_err(|fault| property_fault(name, fault)),
                     _ => Err(not_fixups()),
                 })
                 .collect(),
@@ -534,69 +640,106 @@ impl<'a> Properties<'a> {
         }
     }
 
-    /// The fixup that these properties are, `None` where they are not exactly one of
-    /// `replace_needed: [from, to]`, `add_needed: library`, `set_soname: soname`,
-    /// `binary_regex_replace: [pattern, replacement]`, `regex_replace: [pattern, replacement]` and
-    /// `add_line_if_missing: line` with names, patterns and a line that blob-fixups reads.
-    fn fixup(self) -> Option<Fixup> {
+    /// The fixup that these properties are. Fails where they are not exactly one edit, or where
+    /// the value of the edit is a `select()`.
+    fn fixup(self) -> Result<Fixup, PropertyFault> {
         let mut properties = self.0.iter();
         let (Some((edit, value)), None) = (properties.next(), properties.next()) else {
-            return None;
+            return Err(PropertyFault::NotFixups);
         };
-        match (edit.as_str(), value) {
-            ("replace_needed", Value::Array(names)) => match names.as_slice() {
-                [Value::String(from), Value::String(to)] => Some(Fixup::ReplaceNeeded {
-                    from: from.parse().ok()?,
-                    to: to.parse().ok()?,
-                }),
-                _ => None,
-            },
-            ("add_needed", Value::String(library)) => Some(Fixup::AddNeeded {
-                library: library.parse().ok()?,
-            }),
-            ("set_soname", Value::String(soname)) => Some(Fixup::SetSoname {
-                soname: soname.parse().ok()?,
-            }),
-            ("binary_regex_replace", Value::Array(texts)) => match texts.as_slice() {
-                [Value::String(pattern), Value::String(replacement)] => {
-                    RegexReplacement::new(pattern, replacement)
-                        .ok()
-                        .map(Fixup::BinaryRegexReplace)
-                }
-                _ => None,
-            },
-            ("regex_replace", Value::Array(texts)) => match texts.as_slice() {
-                [Value::String(pattern), Value::String(replacement)] => {
-                    TextRegexReplacement::new(pattern, replacement)
-                        .ok()
-                        .map(Fixup::RegexReplace)
-                }
-                _ => None,
-            },
-            ("add_line_if_missing", Value::String(line)) => Some(Fixup::AddLineIfMissing {
-                line: line.parse().ok()?,
-            }),
-            _ => None,
-        }
+        fixup_of(edit, unconfigured(value)?).ok_or(PropertyFault::NotFixups)
     }
 
     /// The one prebuilt file that the properties name.
     fn prebuilt_file(self) -> Result<&'a str, DeclarationFault> {
         let mut named = PREBUILT_FILE_PROPERTIES
             .into_iter()
-            .filter_map(|name| Some((name, self.value(name)?)));
-        let (name, value) = named.next().ok_or(DeclarationFault::NoPrebuiltFile)?;
+            .filter(|name| self.0.contains_key(*name));
+        let name = named.next().ok_or(DeclarationFault::NoPrebuiltFile)?;
         if named.next().is_some() {
             return Err(DeclarationFault::SeveralPrebuiltFiles);
         }
-        match value {
-            Value::String(file) => Ok(file),
-            Value::Array(files) => match files.as_slice() {
+        match self.value(name)? {
+            Some(Value::String(file)) => Ok(file),
+            Some(Value::Array(files)) => match files.as_slice() {
                 [Value::String(file)] => Ok(file),
                 _ => Err(DeclarationFault::SeveralPrebuiltFiles),
             },
             _ => Err(property_fault(name, PropertyFault::NotString)),
         }
+    }
+}
+
+/// The fixup that `edit` with `value` is, `None` where it is not one of
+/// `replace_needed: [from, to]`, `add_needed: library`, `set_soname: soname`,
+/// `binary_regex_replace: [pattern, replacement]`, `regex_replace: [pattern, replacement]` and
+/// `add_line_if_missing: line` with names, patterns and a line that blob-fixups reads.
+fn fixup_of(edit: &str, value: &Value) -> Option<Fixup> {
+    match (edit, value) {
+        ("replace_needed", Value::Array(names)) => match names.as_slice() {
+            [Value::String(from), Value::String(to)] => Some(Fixup::ReplaceNeeded {
+                from: from.parse().ok()?,
+                to: to.parse().ok()?,
+            }),
+            _ => None,
+        },
+        ("add_needed", Value::String(library)) => Some(Fixup::AddNeeded {
+            library: library.parse().ok()?,
+        }),
+        ("set_soname", Value::String(soname)) => Some(Fixup::SetSoname {
+            soname: soname.parse().ok()?,
+        }),
+        ("binary_regex_replace", Value::Array(texts)) => match texts.as_slice() {
+            [Value::String(pattern), Value::String(replacement)] => {
+                RegexReplacement::new(pattern, replacement)
+                    .ok()
+                    .map(Fixup::BinaryRegexReplace)
+            }
+            _ => None,
+        },
+        ("regex_replace", Value::Array(texts)) => match texts.as_slice() {
+            [Value::String(pattern), Value::String(replacement)] => {
+                TextRegexReplacement::new(pattern, replacement)
+                    .ok()
+                    .map(Fixup::RegexReplace)
+            }
+            _ => None,
+        },
+        ("add_line_if_missing", Value::String(line)) => Some(Fixup::AddLineIfMissing {
+            line: line.parse().ok()?,
+        }),
+        _ => None,
+    }
+}
+
+/// `value`, unless it is a `select()` or has one, whose value depends on the configuration of the
+/// build.
+fn unconfigured(value: &Value) -> Result<&Value, PropertyFault> {
+    if is_select(value) {
+        Err(PropertyFault::Select)
+    } else {
+        Ok(value)
+    }
+}
+
+fn is_select(value: &Value) -> bool {
+    match value {
+        Value::Select(_) => true,
+        Value::ConcatExpr(parts) => parts.iter().any(is_select),
+        _ => false,
+    }
+}
+
+fn string_list(value: &Value) -> Result<Vec<&str>, PropertyFault> {
+    match value {
+        Value::Array(values) => values
+            .iter()
+            .map(|value| match value {
+                Value::String(text) => Ok(text.as_str()),
+                _ => Err(PropertyFault::NotStringList),
+            })
+            .collect(),
+        _ => Err(PropertyFault::NotStringList),
     }
 }
 
