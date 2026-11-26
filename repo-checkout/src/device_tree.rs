@@ -9,6 +9,9 @@ use crate::tree_path::TreePath;
 /// The directory of the device trees, each at `device/<manufacturer>/<device>`.
 pub const DEVICE_DIRECTORY: &str = "device";
 
+/// The directory of the vendor trees, each at `vendor/<manufacturer>/<device>`.
+pub const VENDOR_DIRECTORY: &str = "vendor";
+
 /// The name of a device as lunch knows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceName(String);

@@ -186,7 +186,7 @@ impl Coverage {
     pub(crate) fn covers(&self, path: &Path) -> bool {
         match self {
             Self::WholePackage => true,
-            Self::Directories(dirs) => dirs.iter().any(|dir| dir.holds(path)),
+            Self::Directories(dirs) => dirs.iter().any(|dir| dir.contains(path)),
         }
     }
 }
@@ -212,7 +212,7 @@ impl PackageDirectory {
     }
 
     /// Whether the file at `path` in the package is inside the directory.
-    fn holds(&self, path: &Path) -> bool {
+    fn contains(&self, path: &Path) -> bool {
         path.strip_prefix(&self.0)
             .is_ok_and(|rest| !rest.as_os_str().is_empty())
     }

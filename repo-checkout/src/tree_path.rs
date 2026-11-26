@@ -16,11 +16,7 @@ impl TreePath {
     ///
     /// Fails when `path` is empty, absolute or leaves the top with `..`.
     pub fn new(path: String) -> Result<Self, PathOutsideTree> {
-        let below_top = !path.is_empty()
-            && Path::new(&path)
-                .components()
-                .all(|component| matches!(component, Component::Normal(_)));
-        if below_top {
+        if is_below_top(Path::new(&path)) {
             Ok(Self(path))
         } else {
             Err(PathOutsideTree(path))
@@ -31,6 +27,16 @@ impl TreePath {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// Whether `path` names a file or directory below the top of the checkout: it is not empty, not
+/// absolute and does not leave the top with `..`.
+#[must_use]
+pub fn is_below_top(path: &Path) -> bool {
+    !path.as_os_str().is_empty()
+        && path
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
 }
 
 impl TryFrom<String> for TreePath {

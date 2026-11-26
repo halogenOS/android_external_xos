@@ -15,43 +15,108 @@ mod server;
 mod walk;
 
 use std::env;
+use std::fmt;
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use error::{DependencyError, DependencyFailure, FetchError, joined};
 use manifest::{LOCAL_MANIFEST_DIRECTORY, LOCAL_MANIFEST_NAME, ManifestSummary};
-use repo_checkout::{DEPENDENCY_FILE, Dependency, DeviceName, TreePath};
+use public_sources::ProductMakefile;
+use repo_checkout::{DEPENDENCY_FILE, Dependency, DeviceName, PathOutsideTree, TreePath};
 use server::{BranchLookup, Forgejo};
 use walk::{DependencyWalk, Project, ServerRemote, WalkRound};
 
-/// The manifest project whose remote fetches from the server that holds the device trees.
+/// The manifest project whose remote fetches from the server that has the device trees.
 const SERVER_PROJECT_PATH: &str = "external/xos";
 
-const USAGE: &str = "Usage: fetch-device [--dry-run] [--if-tracked] <device>\n\n\
+const USAGE: &str = "Usage: fetch-device [--dry-run] <device>\n       \
+fetch-device --place-public-sources <makefile>...\n\n\
 Finds the device tree of <device> in the manifest or on the server, adds it and every\n\
 repository listed in the aosp.dependencies files to .repo/local_manifests/roomservice.xml\n\
-and syncs the ones missing from the tree. Then fetch-public-sources places the prebuilt files\n\
-of the public sources that the device tree and the vendor tree of <device> declare, also when\n\
-every repository was in the tree already.\n\
---dry-run prints what would be added and changes nothing. --if-tracked does nothing for a\n\
-device whose tree the manifest does not list, such as a device of AOSP, which lunch runs.";
+and syncs the ones missing from the tree. --dry-run prints what would be added and changes\n\
+nothing.\n\
+--place-public-sources has fetch-public-sources place the prebuilt files of the public sources\n\
+that the device trees and vendor trees with the makefiles declare, each device/<maker>/<device>\n\
+and vendor/<maker>/<device> checkout that contains one of the makefiles. lunch runs it with the\n\
+product makefile and every makefile it inherits.";
+
+enum Request {
+    Fetch(FetchRequest),
+    PlacePublicSources(Vec<ProductMakefile>),
+}
+
+/// Why the arguments are no request.
+#[derive(Debug)]
+enum ArgumentError {
+    /// They have neither form of the usage text.
+    Usage,
+    /// A makefile to place the public sources of is not below the top of the tree.
+    MakefileOutsideTree(PathOutsideTree),
+    /// `--place-public-sources` names no makefile.
+    NoMakefile,
+}
+
+impl fmt::Display for ArgumentError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Usage => formatter.write_str(USAGE),
+            Self::MakefileOutsideTree(PathOutsideTree(path)) => write!(
+                formatter,
+                "The makefile {path} is not below the top of the source tree. Pass each makefile \
+                 with its path from the top, as lunch does."
+            ),
+            Self::NoMakefile => write!(
+                formatter,
+                "--place-public-sources got no makefile. lunch passes PRODUCT_ALL_MAKEFILES, the \
+                 product makefile and every makefile it inherits. Check that \
+                 get_build_var PRODUCT_ALL_MAKEFILES prints them for the product, which needs \
+                 build/make of this source tree."
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ArgumentError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Usage | Self::NoMakefile => None,
+            Self::MakefileOutsideTree(error) => Some(error),
+        }
+    }
+}
+
+impl Request {
+    fn from_arguments(arguments: impl Iterator<Item = String>) -> Result<Self, ArgumentError> {
+        let mut arguments = arguments.peekable();
+        if arguments.next_if_eq("--place-public-sources").is_some() {
+            let makefiles: Vec<ProductMakefile> = arguments
+                .map(ProductMakefile::new)
+                .collect::<Result<_, _>>()
+                .map_err(ArgumentError::MakefileOutsideTree)?;
+            if makefiles.is_empty() {
+                return Err(ArgumentError::NoMakefile);
+            }
+            return Ok(Self::PlacePublicSources(makefiles));
+        }
+        FetchRequest::from_arguments(arguments)
+            .map(Self::Fetch)
+            .ok_or(ArgumentError::Usage)
+    }
+}
 
 struct FetchRequest {
     device: DeviceName,
     dry_run: bool,
-    if_tracked: bool,
 }
 
 impl FetchRequest {
     fn from_arguments(arguments: impl Iterator<Item = String>) -> Option<Self> {
         let mut device = None;
         let mut dry_run = false;
-        let mut if_tracked = false;
         for argument in arguments {
             match argument.as_str() {
                 "--dry-run" => dry_run = true,
-                "--if-tracked" => if_tracked = true,
                 option if option.starts_with('-') => return None,
                 _ if device.is_none() => device = Some(DeviceName::new(argument)?),
                 _ => return None,
@@ -60,7 +125,6 @@ impl FetchRequest {
         Some(Self {
             device: device?,
             dry_run,
-            if_tracked,
         })
     }
 }
@@ -90,29 +154,45 @@ impl Label {
 }
 
 fn main() -> ExitCode {
-    let Some(request) = FetchRequest::from_arguments(env::args().skip(1)) else {
-        eprintln!("{USAGE}");
-        return ExitCode::from(2);
-    };
-    match fetch_device(&request) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("{} {error}", Label::Error.paint(io::stderr().is_terminal()));
-            ExitCode::FAILURE
+    let result = match Request::from_arguments(env::args().skip(1)) {
+        Err(error @ ArgumentError::Usage) => {
+            eprintln!("{error}");
+            return ExitCode::from(2);
         }
+        Err(error @ (ArgumentError::MakefileOutsideTree(_) | ArgumentError::NoMakefile)) => {
+            return report_error(&error);
+        }
+        Ok(Request::Fetch(request)) => fetch_device(&request),
+        Ok(Request::PlacePublicSources(makefiles)) => place_public_sources(&makefiles),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => report_error(&error),
     }
 }
 
-fn fetch_device(request: &FetchRequest) -> Result<(), FetchError> {
-    let top = env::var_os("TOP")
+fn report_error(error: &dyn fmt::Display) -> ExitCode {
+    eprintln!("{} {error}", Label::Error.paint(io::stderr().is_terminal()));
+    ExitCode::FAILURE
+}
+
+fn tree_top() -> Result<PathBuf, FetchError> {
+    env::var_os("TOP")
         .filter(|top| !top.is_empty())
         .map(PathBuf::from)
-        .ok_or(FetchError::TopNotSet)?;
+        .ok_or(FetchError::TopNotSet)
+}
+
+fn place_public_sources(makefiles: &[ProductMakefile]) -> Result<(), FetchError> {
+    let top = tree_top()?;
+    let trees = public_sources::declaring_trees(&top, makefiles);
+    Ok(public_sources::place(&top, &trees)?)
+}
+
+fn fetch_device(request: &FetchRequest) -> Result<(), FetchError> {
+    let top = tree_top()?;
     let manifest = ManifestSummary::parse(&repo::manifest(&top)?)?;
     let tracked = device::find_tracked(&manifest.projects, &request.device);
-    if tracked.is_empty() && request.if_tracked {
-        return Ok(());
-    }
     let (server_remote, fetch_url) = manifest
         .remote_of(SERVER_PROJECT_PATH)
         .ok_or(FetchError::ServerProjectMissing)?;
@@ -134,7 +214,6 @@ fn fetch_device(request: &FetchRequest) -> Result<(), FetchError> {
         server_remote: &server_remote,
         forgejo: &forgejo,
     };
-    let device_tree = device.path.clone();
     let mut walk = DependencyWalk::new(&server_remote, &manifest.projects);
     walk.add_project(device);
     let mut added = Vec::new();
@@ -159,12 +238,7 @@ fn fetch_device(request: &FetchRequest) -> Result<(), FetchError> {
                 "{} and every repository it depends on are in the tree.",
                 request.device
             );
-            if request.dry_run {
-                return Ok(());
-            }
-            let trees = public_sources::declaring_trees(&top, &device_tree);
-            return public_sources::place(&top, trees)
-                .map_err(|error| FetchError::from(error).after_additions(&added));
+            return Ok(());
         }
         if request.dry_run {
             print_dry_run(&round, &to_sync);

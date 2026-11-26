@@ -199,25 +199,41 @@ function build() {
     return 0
 }
 
-# Runs lunch for the target in this shell. When lunch does not know the device,
-# fetch-device adds its tree and dependencies, and lunch runs again.
+# Runs lunch for the target in this shell. When lunch does not find the
+# product, fetch-device adds its device tree and dependencies, and lunch runs
+# again. A lunch that selected the product and failed after that, such as in
+# placing its public sources, fails as it is. TARGET_PRODUCT is cleared first,
+# so that only this lunch sets it, and comes back when fetch-device fails.
 function lunch_or_fetch_device() {
     local target="$1"
     if [ -z "$target" ]; then
         xostools_build_no_target_device >&2
         return 1
     fi
+    local product="${target%%-*}"
+    local selected_product="$TARGET_PRODUCT"
+    unset TARGET_PRODUCT
     eval "lunch ${target//-/ }" && return
-    fetch-device "${target%%-*}" && eval "lunch ${target//-/ }"
+    local lunch_status=$?
+    [ "$TARGET_PRODUCT" = "$product" ] && return "$lunch_status"
+    fetch-device "$product" || {
+        local fetch_status=$?
+        [ -n "$selected_product" ] && export TARGET_PRODUCT="$selected_product"
+        return "$fetch_status"
+    }
+    eval "lunch ${target//-/ }"
 }
 
-# Places the new and changed files of the public sources of the product that
-# lunch selected, when its device tree is in the tree. Nothing else updates
-# them.
+# Places the new and changed files of the public sources that the device trees
+# and vendor trees of the product that lunch selected declare: the trees of the
+# product makefile and of every makefile it inherits. Nothing else updates them.
 function place_public_sources_of_product() {
-    fetch-device --if-tracked "$1"
+    local makefiles
+    makefiles="$(_get_build_var_cached PRODUCT_ALL_MAKEFILES)" || return
+    fetch-device --place-public-sources $(printf '%s' "$makefiles")
 }
 AFTER_LUNCH_FUNCTIONS+=(place_public_sources_of_product)
+LUNCH_BUILD_VARS+=(PRODUCT_ALL_MAKEFILES)
 
 # Fails unless KEYS_DIR is unset or contains every key that generateMissingKeys
 # makes
@@ -506,7 +522,7 @@ function splitix_and_trim() {
 
 # Prints the ref that reporeset resets a repository to, for the manifest remote
 # $1 and revision $2: the remote-tracking branch of a branch, the tag of
-# refs/tags/* and a full commit id as it is. Never a local branch, which holds
+# refs/tags/* and a full commit id as it is. Never a local branch, which has
 # the unpushed commits.
 function manifest_revision_ref() {
   case "$2" in
