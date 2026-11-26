@@ -34,6 +34,7 @@ pub struct ForwardWalk {
 /// the last reset of the dictionary at or before the image, and each later
 /// one up to the chunk with the last byte of the image, in their order.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 pub struct WalkedStarts {
     /// The partition of the image.
     pub(crate) partition: String,

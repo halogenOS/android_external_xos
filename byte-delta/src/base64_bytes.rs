@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 /// Bytes written as standard base64 with padding (RFC 4648 section 4) in its canonical form. They
 /// may be empty.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify), tsify(type = "string"))]
 #[serde(try_from = "String", into = "String")]
 pub struct Base64Bytes(Vec<u8>);
 

@@ -33,6 +33,7 @@ const PIECE_TIME: Duration = Duration::from_secs(2);
 /// A position in the LZMA2 stream of the block of an image from which a
 /// decoder can start.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 pub struct DecoderStart {
     /// The partition of the image whose block the position lies in.
     pub(crate) partition: String,

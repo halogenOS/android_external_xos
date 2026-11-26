@@ -227,6 +227,7 @@ impl ImageInBlock<'_> {
 
 /// A position in the packed stream of a block.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 pub(crate) struct StreamPosition {
     /// The offset in the archive.
     pub(crate) packed: u64,

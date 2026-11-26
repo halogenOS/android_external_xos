@@ -25,6 +25,7 @@ const PYTHON_LINE_BOUNDARIES: [char; 10] = [
 /// which Python splits lines, so it is found among the lines of a text
 /// exactly where Python finds it.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 #[serde(try_from = "String", into = "String")]
 pub struct TextLine(String);
 

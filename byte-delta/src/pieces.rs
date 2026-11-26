@@ -12,11 +12,13 @@ use crate::Base64Bytes;
 
 /// The pieces of our copy of a file in the order of the file. A delta file contains them as JSON.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 #[serde(transparent)]
 pub struct DeltaPieces(pub Vec<DeltaPiece>);
 
 /// A piece of our copy of a fetched file.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeltaPiece {
     /// `len` bytes of the fetched file from `offset` on.

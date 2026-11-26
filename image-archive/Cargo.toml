@@ -13,6 +13,8 @@ crc32fast = "=1.5.3"
 lzma-rust2 = { version = "=0.25.0", default-features = false, features = ["std"] }
 serde = { version = "=1.0.229", default-features = false, features = ["alloc", "derive"] }
 sevenz-rust2 = { version = "=0.25.0", default-features = false }
+tsify = { version = "=0.5.8", default-features = false, features = ["js"] }
+wasm-bindgen = "=0.2.130"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -32,11 +34,16 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+tsify = ["dep:tsify", "dep:wasm-bindgen"]
+
 [dependencies]
 crc32fast.workspace = true
 lzma-rust2.workspace = true
 serde.workspace = true
 sevenz-rust2.workspace = true
+tsify = { workspace = true, optional = true }
+wasm-bindgen = { workspace = true, optional = true }
 
 [dev-dependencies]
 sevenz-rust2 = { workspace = true, features = ["compress"] }

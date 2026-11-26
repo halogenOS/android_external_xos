@@ -25,6 +25,7 @@ pub use text_regex::UnsupportedTextRegex;
 
 /// A fixup of extract-utils, in the order of the declaration of a file.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 #[serde(tag = "edit", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Fixup {
     /// `replace_needed(from, to)`: the needed library `from` becomes `to`.
@@ -125,6 +126,7 @@ pub fn make_fixups(file: Vec<u8>, fixups: &[Fixup]) -> Result<Vec<u8>, FixupErro
 
 /// The name of a library, not empty and without a NUL.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 #[serde(try_from = "String", into = "String")]
 pub struct LibraryName(String);
 
@@ -179,6 +181,7 @@ impl From<LibraryName> for String {
 /// The pattern and the replacement of a `binary_regex_replace`, read as
 /// Python reads them.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify), tsify(type = "RegexReplacementText"))]
 #[serde(try_from = "RegexReplacementText", into = "RegexReplacementText")]
 pub struct RegexReplacement(BinaryRegexReplace);
 
@@ -193,6 +196,7 @@ impl RegexReplacement {
 }
 
 #[derive(Deserialize, Serialize)]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 #[serde(deny_unknown_fields)]
 struct RegexReplacementText {
     pattern: String,
@@ -219,6 +223,7 @@ impl From<RegexReplacement> for RegexReplacementText {
 /// The pattern and the replacement of a `regex_replace`, read as Python
 /// reads them.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify), tsify(type = "RegexReplacementText"))]
 #[serde(try_from = "RegexReplacementText", into = "RegexReplacementText")]
 pub struct TextRegexReplacement(TextRegexReplace);
 
