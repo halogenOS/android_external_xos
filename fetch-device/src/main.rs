@@ -15,18 +15,15 @@ mod server;
 mod walk;
 
 use std::env;
-use std::fs;
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use device::DeviceName;
 use error::{DependencyError, DependencyFailure, FetchError, joined};
 use manifest::{LOCAL_MANIFEST_DIRECTORY, LOCAL_MANIFEST_NAME, ManifestSummary};
+use repo_checkout::{DEPENDENCY_FILE, Dependency, DeviceName, TreePath};
 use server::{BranchLookup, Forgejo};
-use walk::{
-    DEPENDENCY_FILE, Dependency, DependencyWalk, Project, ServerRemote, TreePath, WalkRound,
-};
+use walk::{DependencyWalk, Project, ServerRemote, WalkRound};
 
 /// The manifest project whose remote fetches from the server that holds the device trees.
 const SERVER_PROJECT_PATH: &str = "external/xos";
@@ -268,12 +265,14 @@ impl DependencyReader<'_> {
         else {
             return Ok(Some(Vec::new()));
         };
-        walk::parse_dependencies(&text).map(Some).map_err(|source| {
-            dependency_error(
-                project,
-                DependencyFailure::ParseServerFile { location, source },
-            )
-        })
+        repo_checkout::parse_dependencies(&text)
+            .map(Some)
+            .map_err(|source| {
+                dependency_error(
+                    project,
+                    DependencyFailure::ParseServerFile { location, source },
+                )
+            })
     }
 }
 
@@ -291,20 +290,9 @@ fn read_checkout_dependencies(
             DependencyFailure::NotCheckedOutAfterSync,
         ));
     }
-    let file = top.join(&project.path).join(DEPENDENCY_FILE);
-    match fs::read_to_string(&file) {
-        Ok(text) => walk::parse_dependencies(&text).map_err(|source| {
-            dependency_error(
-                project,
-                DependencyFailure::ParseCheckoutFile { file, source },
-            )
-        }),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(source) => Err(dependency_error(
-            project,
-            DependencyFailure::ReadCheckoutFile { file, source },
-        )),
-    }
+    repo_checkout::read_dependency_file(&top.join(&project.path))
+        .map(Option::unwrap_or_default)
+        .map_err(|error| dependency_error(project, DependencyFailure::CheckoutFile(error)))
 }
 
 fn dependency_error(project: &Project, failure: DependencyFailure) -> FetchError {

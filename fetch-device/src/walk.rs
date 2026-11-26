@@ -6,116 +6,14 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::mem;
-use std::path::{Component, Path};
 
-use serde::Deserialize;
-
-/// File in the top directory of a repository that lists the repositories it needs.
-pub const DEPENDENCY_FILE: &str = "aosp.dependencies";
+use repo_checkout::{DEPENDENCY_FILE, Dependency, TreePath};
 
 /// The prefix of a branch revision, which repo accepts with or without it.
 const BRANCH_PREFIX: &str = "refs/heads/";
 
-/// One entry of a dependency file. An entry without remote or revision takes them from the
-/// project already at its path in a manifest, or else from the server remote.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Dependency {
-    repository: String,
-    target_path: TreePath,
-    remote: Option<String>,
-    revision: Option<String>,
-}
-
-impl Dependency {
-    fn agrees_with(&self, tracked: &Project) -> bool {
-        self.repository == tracked.name
-            && self
-                .remote
-                .as_ref()
-                .is_none_or(|remote| *remote == tracked.remote)
-            && self
-                .revision
-                .as_deref()
-                .is_none_or(|revision| without_branch_prefix(revision) == tracked.revision)
-    }
-
-    fn into_project(self, server: &ServerRemote) -> Project {
-        Project {
-            name: self.repository,
-            path: self.target_path,
-            remote: self.remote.unwrap_or_else(|| server.name.clone()),
-            revision: self.revision.map_or_else(
-                || server.branch.clone(),
-                |revision| without_branch_prefix(&revision).to_owned(),
-            ),
-        }
-    }
-}
-
-pub fn parse_dependencies(text: &str) -> Result<Vec<Dependency>, serde_json::Error> {
-    serde_json::from_str(text)
-}
-
 pub fn without_branch_prefix(revision: &str) -> &str {
     revision.strip_prefix(BRANCH_PREFIX).unwrap_or(revision)
-}
-
-/// Path of a checkout below the top of the source tree.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
-#[serde(try_from = "String")]
-pub struct TreePath(String);
-
-impl TreePath {
-    pub fn new(path: String) -> Result<Self, PathOutsideTree> {
-        let below_top = !path.is_empty()
-            && Path::new(&path)
-                .components()
-                .all(|component| matches!(component, Component::Normal(_)));
-        if below_top {
-            Ok(Self(path))
-        } else {
-            Err(PathOutsideTree(path))
-        }
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl TryFrom<String> for TreePath {
-    type Error = PathOutsideTree;
-
-    fn try_from(path: String) -> Result<Self, Self::Error> {
-        Self::new(path)
-    }
-}
-
-impl AsRef<Path> for TreePath {
-    fn as_ref(&self) -> &Path {
-        Path::new(&self.0)
-    }
-}
-
-impl fmt::Display for TreePath {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
-
-/// A path that points outside the source tree.
-#[derive(Debug)]
-pub struct PathOutsideTree(pub String);
-
-impl fmt::Display for PathOutsideTree {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "target_path {:?} is not a directory below the top of the source tree",
-            self.0
-        )
-    }
 }
 
 /// A project entry of a manifest, with the remote and revision that repo uses for it.
@@ -125,6 +23,32 @@ pub struct Project {
     pub path: TreePath,
     pub remote: String,
     pub revision: String,
+}
+
+impl Project {
+    fn from_dependency(dependency: Dependency, server: &ServerRemote) -> Self {
+        Self {
+            name: dependency.repository,
+            path: dependency.target_path,
+            remote: dependency.remote.unwrap_or_else(|| server.name.clone()),
+            revision: dependency.revision.map_or_else(
+                || server.branch.clone(),
+                |revision| without_branch_prefix(&revision).to_owned(),
+            ),
+        }
+    }
+
+    fn agrees_with(&self, dependency: &Dependency) -> bool {
+        dependency.repository == self.name
+            && dependency
+                .remote
+                .as_ref()
+                .is_none_or(|remote| *remote == self.remote)
+            && dependency
+                .revision
+                .as_deref()
+                .is_none_or(|revision| without_branch_prefix(revision) == self.revision)
+    }
 }
 
 /// The manifest remote that fetches from the server, and the branch followed by projects
@@ -255,7 +179,7 @@ impl<'a> DependencyWalk<'a> {
         dependency: Dependency,
     ) -> Result<Project, ProjectConflict> {
         if let Some(&tracked) = self.tracked_by_path.get(&dependency.target_path) {
-            return if dependency.agrees_with(tracked) {
+            return if tracked.agrees_with(&dependency) {
                 Ok(tracked.clone())
             } else {
                 Err(ProjectConflict::ListedDifferently {
@@ -265,7 +189,7 @@ impl<'a> DependencyWalk<'a> {
                 })
             };
         }
-        let project = dependency.into_project(self.server);
+        let project = Project::from_dependency(dependency, self.server);
         match self
             .tracked_by_name
             .get(&(project.name.as_str(), project.remote.as_str()))

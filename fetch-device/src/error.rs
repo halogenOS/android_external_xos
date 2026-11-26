@@ -4,8 +4,8 @@
 //! Why the device could not be fetched, and the message shown for each case.
 
 use std::fmt;
-use std::io;
-use std::path::PathBuf;
+
+use repo_checkout::{DEPENDENCY_FILE, DependencyFileError, NotDependencyList, TreePath};
 
 use crate::SERVER_PROJECT_PATH;
 use crate::manifest::{
@@ -14,7 +14,7 @@ use crate::manifest::{
 use crate::public_sources::PublicSourcesError;
 use crate::repo::RepoError;
 use crate::server::{Access, ServerError, ServerSetupError, TOKEN_VARIABLE};
-use crate::walk::{DEPENDENCY_FILE, Project, ProjectConflict, TreePath};
+use crate::walk::{Project, ProjectConflict};
 
 /// Why the device could not be fetched.
 #[derive(Debug)]
@@ -58,17 +58,10 @@ pub struct DependencyError {
 
 #[derive(Debug)]
 pub enum DependencyFailure {
-    ReadCheckoutFile {
-        file: PathBuf,
-        source: io::Error,
-    },
-    ParseCheckoutFile {
-        file: PathBuf,
-        source: serde_json::Error,
-    },
+    CheckoutFile(DependencyFileError),
     ParseServerFile {
         location: String,
-        source: serde_json::Error,
+        source: NotDependencyList,
     },
     UnknownRemote,
     NotOnServer {
@@ -164,23 +157,16 @@ impl fmt::Display for DependencyError {
             revision,
         } = self.project.as_ref();
         match &self.failure {
-            DependencyFailure::ReadCheckoutFile { file, source } => write!(
+            DependencyFailure::CheckoutFile(error) => write!(
                 formatter,
-                "{} could not be read ({source}). Make it readable and run fetch-device again.",
-                file.display()
-            ),
-            DependencyFailure::ParseCheckoutFile { file, source } => write!(
-                formatter,
-                "{} is not a valid dependency list ({source}). Each entry needs repository and \
-                 target_path. It may also set remote and revision. Fix the file and run \
-                 fetch-device again.",
-                file.display()
+                "{error}. {} Run fetch-device again.",
+                error.fix()
             ),
             DependencyFailure::ParseServerFile { location, source } => write!(
                 formatter,
                 "The {DEPENDENCY_FILE} file of {name} on {location}, branch {revision}, is not a \
-                 valid dependency list ({source}). Each entry needs repository and target_path. \
-                 It may also set remote and revision. Fix the file and run fetch-device again."
+                 valid dependency list ({source}). {} Run fetch-device again.",
+                NotDependencyList::FIX
             ),
             DependencyFailure::UnknownRemote => write!(
                 formatter,
@@ -253,9 +239,8 @@ impl std::error::Error for FetchError {
 impl std::error::Error for DependencyError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match &self.failure {
-            DependencyFailure::ReadCheckoutFile { source, .. } => Some(source),
-            DependencyFailure::ParseCheckoutFile { source, .. }
-            | DependencyFailure::ParseServerFile { source, .. } => Some(source),
+            DependencyFailure::CheckoutFile(error) => Some(error),
+            DependencyFailure::ParseServerFile { source, .. } => Some(source),
             DependencyFailure::UnknownRemote
             | DependencyFailure::NotOnServer { .. }
             | DependencyFailure::BranchMissing { .. }

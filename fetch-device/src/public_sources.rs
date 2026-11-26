@@ -10,7 +10,7 @@ use std::iter;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 
-use crate::walk::TreePath;
+use repo_checkout::TreePath;
 
 const FETCH_PUBLIC_SOURCES: &str = "fetch-public-sources";
 

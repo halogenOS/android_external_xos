@@ -81,7 +81,10 @@
           }
         );
         dist-package = final.callPackage ./dist-package.nix { src = dist-package-src; };
-        fetch-device = final.callPackage ./rust-tool.nix { name = "fetch-device"; };
+        fetch-device = final.callPackage ./rust-tool.nix {
+          name = "fetch-device";
+          pathDependencies = [ "repo-checkout" ];
+        };
         fetch-public-sources = final.callPackage ./rust-tool.nix {
           name = "fetch-public-sources";
           pathDependencies = [ "image-archive" ];

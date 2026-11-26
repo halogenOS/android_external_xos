@@ -25,7 +25,7 @@ let_underscore_must_use = "deny"
 
 [package]
 name = "repo-checkout"
-description = "The top of a repo checkout and the paths of its repositories"
+description = "The top of a repo checkout, the paths of its repositories, its device trees and the dependency files in them"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

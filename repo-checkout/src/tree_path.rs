@@ -4,8 +4,11 @@
 use std::fmt;
 use std::path::{Component, Path};
 
+use serde::Deserialize;
+
 /// The path of a repository below the top of the checkout.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+#[serde(try_from = "String")]
 pub struct TreePath(String);
 
 impl TreePath {
@@ -27,6 +30,14 @@ impl TreePath {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl TryFrom<String> for TreePath {
+    type Error = PathOutsideTree;
+
+    fn try_from(path: String) -> Result<Self, Self::Error> {
+        Self::new(path)
     }
 }
 

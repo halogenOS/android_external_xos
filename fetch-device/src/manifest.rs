@@ -11,8 +11,9 @@ use std::path::{Path, PathBuf};
 
 use quick_xml::events::{BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer, XmlVersion};
+use repo_checkout::{PathOutsideTree, TreePath};
 
-use crate::walk::{PathOutsideTree, Project, ServerRemote, TreePath, without_branch_prefix};
+use crate::walk::{Project, ServerRemote, without_branch_prefix};
 
 pub const LOCAL_MANIFEST_DIRECTORY: &str = ".repo/local_manifests";
 pub const LOCAL_MANIFEST_NAME: &str = "roomservice.xml";

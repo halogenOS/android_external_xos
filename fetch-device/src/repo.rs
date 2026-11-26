@@ -8,7 +8,7 @@ use std::io;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 
-use crate::walk::TreePath;
+use repo_checkout::TreePath;
 
 /// Why a repo command failed.
 #[derive(Debug)]

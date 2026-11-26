@@ -70,10 +70,26 @@ impl std::error::Error for ManifestError {
 /// Fails when repo does not print the manifest, or prints one that lists a path outside the
 /// checkout.
 pub fn read_repository_paths(top: &Path) -> Result<BTreeSet<TreePath>, ManifestError> {
+    read_paths(top, &[])
+}
+
+/// The path of every repository that the manifest of the checkout at `top` places, without the
+/// local manifests.
+///
+/// # Errors
+///
+/// Fails when repo does not print the manifest, or prints one that lists a path outside the
+/// checkout.
+pub fn read_main_manifest_paths(top: &Path) -> Result<BTreeSet<TreePath>, ManifestError> {
+    read_paths(top, &["--no-local-manifests"])
+}
+
+fn read_paths(top: &Path, options: &[&str]) -> Result<BTreeSet<TreePath>, ManifestError> {
     // `repo` writes a trace of every command into `.repo` unless `REPO_TRACE` is 0. That write fails
     // in a checkout mounted read-only.
     let output = Command::new("repo")
         .args(["manifest", "--format=json"])
+        .args(options)
         .env("REPO_TRACE", "0")
         .current_dir(top)
         .stdin(Stdio::null())
