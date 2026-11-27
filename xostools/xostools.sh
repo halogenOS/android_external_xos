@@ -202,8 +202,9 @@ function build() {
 # Runs lunch for the target in this shell. When lunch does not find the
 # product, fetch-device adds its device tree and dependencies, and lunch runs
 # again. A lunch that selected the product and failed after that, such as in
-# placing its public sources, fails as it is. TARGET_PRODUCT is cleared first,
-# so that only this lunch sets it, and comes back when fetch-device fails.
+# fetching the dependencies of its trees, fails as it is. TARGET_PRODUCT is
+# cleared first, so that only this lunch sets it, and comes back when
+# fetch-device fails.
 function lunch_or_fetch_device() {
     local target="$1"
     if [ -z "$target" ]; then
@@ -224,15 +225,28 @@ function lunch_or_fetch_device() {
     eval "lunch ${target//-/ }"
 }
 
-# Places the new and changed files of the public sources that the device trees
-# and vendor trees of the product that lunch selected declare: the trees of the
-# product makefile and of every makefile it inherits. Nothing else updates them.
-function place_public_sources_of_product() {
+# Exit status of fetch-device --fetch-product-dependencies after it synced
+# repositories
+FETCH_DEVICE_SYNCED_STATUS=3
+
+# Adds and syncs the repositories that the device trees and vendor trees used by
+# the product that lunch selected depend on and that are missing from the tree,
+# then places the new and changed files for the public sources that these trees
+# declare. The trees are those that contain the product makefile and every
+# makefile it inherits. Nothing else updates the public sources. After a sync, the
+# makefiles are read again without the cache of lunch, since the synced
+# repositories can add makefiles to the product, and fetch-device runs once
+# more, until it syncs nothing.
+function fetch_product_dependencies() {
     local makefiles
     makefiles="$(_get_build_var_cached PRODUCT_ALL_MAKEFILES)" || return
-    fetch-device --place-public-sources $(printf '%s' "$makefiles")
+    until fetch-device --fetch-product-dependencies $(printf '%s' "$makefiles"); do
+        local fetch_status=$?
+        [ "$fetch_status" -eq "$FETCH_DEVICE_SYNCED_STATUS" ] || return "$fetch_status"
+        makefiles="$(get_build_var PRODUCT_ALL_MAKEFILES)" || return
+    done
 }
-AFTER_LUNCH_FUNCTIONS+=(place_public_sources_of_product)
+AFTER_LUNCH_FUNCTIONS+=(fetch_product_dependencies)
 LUNCH_BUILD_VARS+=(PRODUCT_ALL_MAKEFILES)
 
 # Fails unless KEYS_DIR is unset or contains every key that generateMissingKeys

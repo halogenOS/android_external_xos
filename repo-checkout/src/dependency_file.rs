@@ -4,6 +4,7 @@
 use std::fmt;
 use std::fs;
 use std::io;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -20,6 +21,11 @@ pub struct Dependency {
     pub target_path: TreePath,
     pub remote: Option<String>,
     pub revision: Option<String>,
+    /// The repository and branch that merge-upstream merges into the repository, as
+    /// `<url>#<branch>`.
+    pub upstream: Option<String>,
+    /// How many commits repo fetches, for a repository that the build needs only at its tip.
+    pub clone_depth: Option<NonZeroU32>,
 }
 
 /// Text that is not a JSON list of dependency entries.
@@ -27,8 +33,9 @@ pub struct Dependency {
 pub struct NotDependencyList(serde_json::Error);
 
 impl NotDependencyList {
-    pub const FIX: &str = "Each entry needs repository and target_path. It may also set remote \
-                           and revision. Correct the file.";
+    pub const FIX: &str = "Each entry needs repository and target_path. It may also set remote, \
+                           revision, upstream as <url>#<branch>, and clone_depth, a positive \
+                           whole number. Correct the file.";
 }
 
 impl fmt::Display for NotDependencyList {

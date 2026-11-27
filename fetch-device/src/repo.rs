@@ -31,13 +31,11 @@ impl fmt::Display for RepoError {
             ),
             Self::Manifest(status) => write!(
                 formatter,
-                "repo manifest failed ({status}). Fix the manifest error printed by repo above and \
-                 run fetch-device again."
+                "repo manifest failed ({status}). Fix the manifest error printed by repo above."
             ),
             Self::Sync { status, paths } => write!(
                 formatter,
-                "repo sync of {} failed ({status}). Fix the cause printed by repo above and run \
-                 fetch-device again.",
+                "repo sync of {} failed ({status}). Fix the cause printed by repo above.",
                 paths
                     .iter()
                     .map(TreePath::as_str)

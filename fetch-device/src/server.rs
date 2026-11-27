@@ -127,18 +127,16 @@ impl fmt::Display for ServerError {
         match self {
             Self::Request { url, source } => write!(
                 formatter,
-                "The request to {url} failed ({source}). Check that the server can be reached and \
-                 run fetch-device again."
+                "The request to {url} failed ({source}). Check that the server can be reached."
             ),
             Self::Status { url, status } => write!(
                 formatter,
-                "The server answered {url} with {status}. Check that the server works and run \
-                 fetch-device again."
+                "The server answered {url} with {status}. Check that the server works."
             ),
             Self::Body { url, source } => write!(
                 formatter,
                 "The answer of the server to {url} could not be read ({source}). Check that the \
-                 server works and run fetch-device again."
+                 server works."
             ),
         }
     }

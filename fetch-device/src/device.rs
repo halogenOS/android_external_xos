@@ -39,6 +39,8 @@ pub fn find_on_server<'a>(
                 path: TreePath::device_tree(manufacturer(name, device)?, device)?,
                 remote: server.name.clone(),
                 revision: server.branch.clone(),
+                upstream: None,
+                clone_depth: None,
             })
         })
         .collect()

@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::mem;
+use std::num::NonZeroU32;
 
 use repo_checkout::{DEPENDENCY_FILE, Dependency, TreePath};
 
@@ -23,6 +24,11 @@ pub struct Project {
     pub path: TreePath,
     pub remote: String,
     pub revision: String,
+    /// The repository and branch that merge-upstream merges into the project, as
+    /// `<url>#<branch>`, where its entry sets upstream.
+    pub upstream: Option<String>,
+    /// The number of commits that repo fetches of the project, where its entry sets clone-depth.
+    pub clone_depth: Option<NonZeroU32>,
 }
 
 impl Project {
@@ -35,6 +41,8 @@ impl Project {
                 || server.branch.clone(),
                 |revision| without_branch_prefix(&revision).to_owned(),
             ),
+            upstream: dependency.upstream,
+            clone_depth: dependency.clone_depth,
         }
     }
 
@@ -85,7 +93,7 @@ impl fmt::Display for ProjectConflict {
                 formatter,
                 "The entry for {path} in {listed_by}/{DEPENDENCY_FILE} does not match the project \
                  already there in a manifest: {} from remote {} on {}. Make the entry and the \
-                 manifest agree and run fetch-device again.",
+                 manifest agree.",
                 tracked.name, tracked.remote, tracked.revision
             ),
             Self::TrackedAtOtherPath {
@@ -95,8 +103,7 @@ impl fmt::Display for ProjectConflict {
             } => write!(
                 formatter,
                 "{listed_by}/{DEPENDENCY_FILE} lists {} at {}, but a manifest already has it at \
-                 {tracked_path}. Change target_path in that entry to {tracked_path} and run \
-                 fetch-device again.",
+                 {tracked_path}. Change target_path in that entry to {tracked_path}.",
                 project.name, project.path
             ),
         }

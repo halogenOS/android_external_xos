@@ -74,7 +74,76 @@ pub enum DependencyFailure {
     NotCheckedOutAfterSync,
 }
 
+/// The command that ran fetch-device in the form that failed, which runs it again after the fix.
+#[derive(Clone, Copy)]
+pub enum RunAgain {
+    FetchDevice,
+    Lunch,
+}
+
+impl fmt::Display for RunAgain {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::FetchDevice => "Run fetch-device again.",
+            Self::Lunch => "Run lunch again.",
+        })
+    }
+}
+
+/// The message of an error, ending with the command to run again where the fix ends with that.
+pub struct FailureReport<'a> {
+    error: &'a FetchError,
+    run_again: RunAgain,
+}
+
+impl fmt::Display for FailureReport<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.error.fmt(formatter)?;
+        if self.error.fix_ends_with_running_again() {
+            write!(formatter, " {}", self.run_again)?;
+        }
+        Ok(())
+    }
+}
+
 impl FetchError {
+    /// The message, ending with `run_again` where the fix ends with running the command again.
+    pub fn report(&self, run_again: RunAgain) -> FailureReport<'_> {
+        FailureReport {
+            error: self,
+            run_again,
+        }
+    }
+
+    /// Whether the fix that the message names ends with running the failed command again.
+    fn fix_ends_with_running_again(&self) -> bool {
+        match self {
+            Self::Repo(RepoError::Manifest(_) | RepoError::Sync { .. })
+            | Self::Server(_)
+            | Self::SeveralDevicesOnServer { .. }
+            | Self::SeveralTrackedDevices { .. }
+            | Self::Conflict(_)
+            | Self::LocalManifest(_) => true,
+            Self::Dependency(error) => match error.failure {
+                DependencyFailure::CheckoutFile(_) | DependencyFailure::ParseServerFile { .. } => {
+                    true
+                }
+                DependencyFailure::UnknownRemote
+                | DependencyFailure::NotOnServer { .. }
+                | DependencyFailure::BranchMissing { .. }
+                | DependencyFailure::NotCheckedOutAfterSync => false,
+            },
+            Self::AfterEarlierAdditions { source, .. } => source.fix_ends_with_running_again(),
+            Self::TopNotSet
+            | Self::Repo(RepoError::Start(_))
+            | Self::PublicSources(_)
+            | Self::Manifest(_)
+            | Self::ServerProjectMissing
+            | Self::ServerSetup(_)
+            | Self::DeviceNotFound { .. } => false,
+        }
+    }
+
     /// Adds the projects written to the local manifest before this error happened.
     pub fn after_additions(self, added: &[TreePath]) -> Self {
         if added.is_empty() {
@@ -125,14 +194,13 @@ impl fmt::Display for FetchError {
             } => write!(
                 formatter,
                 "Several repositories on {location} contain a tree of {device}: {}. Add the one you \
-                 mean to {LOCAL_MANIFEST_DIRECTORY}/{LOCAL_MANIFEST_NAME} by hand and run lunch \
-                 again.",
+                 mean to {LOCAL_MANIFEST_DIRECTORY}/{LOCAL_MANIFEST_NAME} by hand.",
                 names.join(", ")
             ),
             Self::SeveralTrackedDevices { device, paths } => write!(
                 formatter,
                 "The manifest has several trees of {device}: {}. Remove the ones you do not mean \
-                 from the manifest and run lunch again.",
+                 from the manifest.",
                 joined(paths, ", ")
             ),
             Self::Dependency(error) => error.fmt(formatter),
@@ -155,17 +223,14 @@ impl fmt::Display for DependencyError {
             path,
             remote,
             revision,
+            ..
         } = self.project.as_ref();
         match &self.failure {
-            DependencyFailure::CheckoutFile(error) => write!(
-                formatter,
-                "{error}. {} Run fetch-device again.",
-                error.fix()
-            ),
+            DependencyFailure::CheckoutFile(error) => write!(formatter, "{error}. {}", error.fix()),
             DependencyFailure::ParseServerFile { location, source } => write!(
                 formatter,
                 "The {DEPENDENCY_FILE} file of {name} on {location}, branch {revision}, is not a \
-                 valid dependency list ({source}). {} Run fetch-device again.",
+                 valid dependency list ({source}). {}",
                 NotDependencyList::FIX
             ),
             DependencyFailure::UnknownRemote => write!(

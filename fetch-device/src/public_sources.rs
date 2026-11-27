@@ -1,67 +1,20 @@
 // SPDX-FileCopyrightText: The halogenOS Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! The prebuilt files of the public sources that the device trees and vendor trees of a product
-//! declare, placed into the tree by fetch-public-sources.
+//! The prebuilt files for the public sources that the device trees and vendor trees used by a
+//! product declare, placed into the tree by fetch-public-sources.
 
 use std::collections::BTreeSet;
 use std::fmt;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 
-use repo_checkout::{DEVICE_DIRECTORY, PathOutsideTree, TreePath, VENDOR_DIRECTORY};
+use repo_checkout::TreePath;
 
 use crate::error::joined;
-use crate::is_checked_out;
 
 const FETCH_PUBLIC_SOURCES: &str = "fetch-public-sources";
-
-/// The trees that declare the public sources of the product whose makefiles are `makefiles`: each
-/// device tree and vendor tree that contains one of them and is a checkout. A directory that only
-/// contains checkouts below it, such as `vendor/<maker>/<group>` of
-/// `vendor/<maker>/<group>/<project>`, is no tree.
-pub fn declaring_trees(top: &Path, makefiles: &[ProductMakefile]) -> BTreeSet<TreePath> {
-    makefiles
-        .iter()
-        .filter_map(ProductMakefile::tree)
-        .filter(|tree| is_checked_out(top, tree))
-        .collect()
-}
-
-/// A makefile of a product, at its path below the top of the tree.
-pub struct ProductMakefile(PathBuf);
-
-impl ProductMakefile {
-    /// The makefile at `path`. Fails where `path` is empty, absolute or leaves the top with `..`.
-    pub fn new(path: String) -> Result<Self, PathOutsideTree> {
-        if repo_checkout::is_below_top(Path::new(&path)) {
-            Ok(Self(PathBuf::from(path)))
-        } else {
-            Err(PathOutsideTree(path))
-        }
-    }
-
-    /// The device tree `device/<maker>/<device>` or vendor tree `vendor/<maker>/<device>` that
-    /// contains the makefile.
-    fn tree(&self) -> Option<TreePath> {
-        let parts: Vec<&str> = self
-            .0
-            .components()
-            .map(|component| component.as_os_str().to_str())
-            .collect::<Option<_>>()?;
-        match parts[..] {
-            [
-                kind @ (DEVICE_DIRECTORY | VENDOR_DIRECTORY),
-                maker,
-                device,
-                _,
-                ..,
-            ] => TreePath::new([kind, maker, device].join("/")).ok(),
-            _ => None,
-        }
-    }
-}
 
 /// Why fetch-public-sources failed.
 #[derive(Debug)]

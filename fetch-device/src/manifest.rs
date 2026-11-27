@@ -7,6 +7,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Write as _};
+use std::num::{NonZeroU32, ParseIntError};
 use std::path::{Path, PathBuf};
 
 use quick_xml::events::{BytesStart, BytesText, Event};
@@ -17,6 +18,10 @@ use crate::walk::{Project, ServerRemote, without_branch_prefix};
 
 pub const LOCAL_MANIFEST_DIRECTORY: &str = ".repo/local_manifests";
 pub const LOCAL_MANIFEST_NAME: &str = "roomservice.xml";
+
+/// File in the local manifest directory that one run of fetch-device at a time locks. repo reads
+/// only the files whose names end with `.xml` there.
+const LOCK_NAME: &str = "roomservice.lock";
 
 /// Local manifest written when the checkout does not have one yet.
 const EMPTY_LOCAL_MANIFEST: &str =
@@ -52,14 +57,26 @@ struct ProjectElement {
     path: Option<String>,
     remote: Option<String>,
     revision: Option<String>,
+    upstream: Option<String>,
+    clone_depth: Option<String>,
 }
 
 /// Why the manifest printed by repo could not be read.
 #[derive(Debug)]
 pub enum ManifestError {
     NotValidXml(quick_xml::Error),
-    WithoutRemoteOrRevision { project: String },
-    PathOutsideTree { project: String, path: String },
+    WithoutRemoteOrRevision {
+        project: String,
+    },
+    PathOutsideTree {
+        project: String,
+        path: String,
+    },
+    CloneDepthNotPositive {
+        project: String,
+        clone_depth: String,
+        source: ParseIntError,
+    },
 }
 
 impl fmt::Display for ManifestError {
@@ -80,6 +97,16 @@ impl fmt::Display for ManifestError {
                 "repo manifest printed the project {project} at {path}, which is not a directory \
                  below the top of the source tree. Fix its path in the manifest."
             ),
+            Self::CloneDepthNotPositive {
+                project,
+                clone_depth,
+                source,
+            } => write!(
+                formatter,
+                "repo manifest printed the project {project} with clone-depth {clone_depth:?}, \
+                 which is not a positive whole number ({source}). Fix its clone-depth in the \
+                 manifest."
+            ),
         }
     }
 }
@@ -88,6 +115,7 @@ impl std::error::Error for ManifestError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::NotValidXml(error) => Some(error),
+            Self::CloneDepthNotPositive { source, .. } => Some(source),
             Self::WithoutRemoteOrRevision { .. } | Self::PathOutsideTree { .. } => None,
         }
     }
@@ -173,6 +201,8 @@ impl ManifestElements {
                         path: attribute(element, "path")?,
                         remote: attribute(element, "remote")?,
                         revision: attribute(element, "revision")?,
+                        upstream: attribute(element, "upstream")?,
+                        clone_depth: attribute(element, "clone-depth")?,
                     });
                 }
             }
@@ -204,6 +234,19 @@ impl ManifestElements {
             .or(self.default_revision.as_ref())
             .ok_or_else(unresolved)?;
         let path = project.path.clone().unwrap_or_else(|| project.name.clone());
+        let clone_depth = project
+            .clone_depth
+            .as_ref()
+            .map(|clone_depth| {
+                clone_depth.parse::<NonZeroU32>().map_err(|source| {
+                    ManifestError::CloneDepthNotPositive {
+                        project: project.name.clone(),
+                        clone_depth: clone_depth.clone(),
+                        source,
+                    }
+                })
+            })
+            .transpose()?;
         Ok(Project {
             name: project.name.clone(),
             path: TreePath::new(path).map_err(|PathOutsideTree(path)| {
@@ -214,6 +257,8 @@ impl ManifestElements {
             })?,
             remote: remote.name.clone(),
             revision: without_branch_prefix(revision).to_owned(),
+            upstream: project.upstream.clone(),
+            clone_depth,
         })
     }
 }
@@ -243,6 +288,7 @@ enum LocalManifestFailure {
     NoManifestElement,
     CannotBuildText(io::Error),
     Write(io::Error),
+    Lock(io::Error),
 }
 
 impl fmt::Display for LocalManifestError {
@@ -251,25 +297,28 @@ impl fmt::Display for LocalManifestError {
         match &self.failure {
             LocalManifestFailure::Read(error) => write!(
                 formatter,
-                "{file} could not be read ({error}). Make it readable and run fetch-device again."
+                "{file} could not be read ({error}). Make it readable."
             ),
             LocalManifestFailure::NotValidXml(error) => write!(
                 formatter,
-                "{file} is not valid XML ({error}). Fix the file and run fetch-device again."
+                "{file} is not valid XML ({error}). Fix the file."
             ),
             LocalManifestFailure::NoManifestElement => write!(
                 formatter,
-                "{file} does not contain a <manifest> element. Fix the file and run fetch-device \
-                 again."
+                "{file} does not contain a <manifest> element. Fix the file."
             ),
             LocalManifestFailure::CannotBuildText(error) => write!(
                 formatter,
-                "The new text of {file} could not be built ({error}). Run fetch-device again."
+                "The new text of {file} could not be built ({error})."
             ),
             LocalManifestFailure::Write(error) => write!(
                 formatter,
-                "{file} could not be written ({error}). Make it writable and run fetch-device \
-                 again."
+                "{file} could not be written ({error}). Make it writable."
+            ),
+            LocalManifestFailure::Lock(error) => write!(
+                formatter,
+                "{file}, which keeps two runs of fetch-device from changing the local manifests at \
+                 once, could not be created or locked ({error}). Make it writable."
             ),
         }
     }
@@ -280,11 +329,37 @@ impl std::error::Error for LocalManifestError {
         match &self.failure {
             LocalManifestFailure::Read(error)
             | LocalManifestFailure::CannotBuildText(error)
-            | LocalManifestFailure::Write(error) => Some(error),
+            | LocalManifestFailure::Write(error)
+            | LocalManifestFailure::Lock(error) => Some(error),
             LocalManifestFailure::NotValidXml(error) => Some(error),
             LocalManifestFailure::NoManifestElement => None,
         }
     }
+}
+
+/// Takes an exclusive lock on the local manifests of the checkout at `top`, and waits while another
+/// run holds it, so that one run at a time reads what is missing, adds it and syncs it. Closing the
+/// returned file releases the lock. A checkout mounted read-only gets none: a run there cannot add
+/// or sync anything.
+pub fn lock_local_manifests(top: &Path) -> Result<Option<File>, LocalManifestError> {
+    let directory = top.join(LOCAL_MANIFEST_DIRECTORY);
+    let file = directory.join(LOCK_NAME);
+    let opened = fs::create_dir_all(&directory).and_then(|()| {
+        File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&file)
+    });
+    match opened {
+        Ok(lock) => lock.lock().map(|()| Some(lock)),
+        Err(error) if error.kind() == io::ErrorKind::ReadOnlyFilesystem => Ok(None),
+        Err(error) => Err(error),
+    }
+    .map_err(|error| LocalManifestError {
+        file,
+        failure: LocalManifestFailure::Lock(error),
+    })
 }
 
 /// Adds `projects` at the end of the local manifest, and creates it when missing.
@@ -346,12 +421,23 @@ fn write_projects(
     projects: &[Project],
 ) -> Result<(), LocalManifestFailure> {
     for project in projects {
-        let element = BytesStart::new("project").with_attributes([
-            ("path", project.path.as_str()),
-            ("remote", project.remote.as_str()),
-            ("name", project.name.as_str()),
-            ("revision", project.revision.as_str()),
-        ]);
+        let clone_depth = project.clone_depth.map(|depth| depth.to_string());
+        let element = BytesStart::new("project").with_attributes(
+            [
+                ("path", project.path.as_str()),
+                ("remote", project.remote.as_str()),
+                ("name", project.name.as_str()),
+                ("revision", project.revision.as_str()),
+            ]
+            .into_iter()
+            .chain(
+                project
+                    .upstream
+                    .as_deref()
+                    .map(|upstream| ("upstream", upstream)),
+            )
+            .chain(clone_depth.as_deref().map(|depth| ("clone-depth", depth))),
+        );
         write(writer, Event::Text(BytesText::new("  ")))?;
         write(writer, Event::Empty(element))?;
         write(writer, Event::Text(BytesText::new("\n")))?;
