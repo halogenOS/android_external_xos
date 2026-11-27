@@ -35,6 +35,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 [[package]]
 name = "blob-fixups"
 version = "1.0.0"
+source = "git+https://git.halogenos.org/halogenOS/android_build_dist-package?rev=72f3061c6569b5eeccd759cd1187c247a62ded64#72f3061c6569b5eeccd759cd1187c247a62ded64"
 dependencies = [
  "elf-needed",
  "regex-automata",
@@ -60,6 +61,7 @@ checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
 [[package]]
 name = "byte-delta"
 version = "1.0.0"
+source = "git+https://git.halogenos.org/halogenOS/android_build_dist-package?rev=72f3061c6569b5eeccd759cd1187c247a62ded64#72f3061c6569b5eeccd759cd1187c247a62ded64"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -147,6 +149,7 @@ dependencies = [
 [[package]]
 name = "elf-needed"
 version = "1.0.0"
+source = "git+https://git.halogenos.org/halogenOS/android_build_dist-package?rev=72f3061c6569b5eeccd759cd1187c247a62ded64#72f3061c6569b5eeccd759cd1187c247a62ded64"
 
 [[package]]
 name = "encode_unicode"

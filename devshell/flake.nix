@@ -84,12 +84,7 @@
         fetch-device = final.callPackage ./rust-tool.nix { name = "fetch-device"; };
         fetch-public-sources = final.callPackage ./rust-tool.nix {
           name = "fetch-public-sources";
-          pathDependencies = [
-            "blob-fixups"
-            "byte-delta"
-            "elf-needed"
-            "image-archive"
-          ];
+          pathDependencies = [ "image-archive" ];
           runtimePrograms = with final; [
             git
             git-lfs
