@@ -11,7 +11,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator, List, Optional, Dict, Sequence, Tuple
+from typing import Callable, Iterator, List, Optional, Dict, Sequence, Tuple
 from dataclasses import dataclass
 import git
 import requests
@@ -490,6 +490,46 @@ class ManifestParser:
                 }
         return None
 
+
+def run_git_with_progress(repo_path: Path, args: List[str],
+                          status_callback: Optional[Callable[[str], None]] = None) -> Tuple[int, str]:
+    """Run a git command, streaming stderr to status_callback in real-time."""
+    cmd = [git.Git.GIT_PYTHON_GIT_EXECUTABLE, '-C', str(repo_path)] + args
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+    stderr_lines = []
+
+    def read_stderr():
+        fd = proc.stderr.fileno()
+        buf = ""
+        while True:
+            try:
+                chunk = os.read(fd, 1024)
+                if not chunk:
+                    break
+                text = chunk.decode('utf-8', errors='replace')
+                buf += text
+                # Git uses \r for progress updates and \n for final lines
+                parts = buf.replace('\r', '\n').split('\n')
+                buf = parts[-1]  # Keep incomplete line
+                for part in parts[:-1]:
+                    line = part.strip()
+                    if line:
+                        stderr_lines.append(line)
+                        if status_callback:
+                            status_callback(line)
+            except OSError:
+                break
+        if buf.strip():
+            stderr_lines.append(buf.strip())
+
+    stderr_thread = threading.Thread(target=read_stderr, daemon=True)
+    stderr_thread.start()
+    proc.wait()
+    stderr_thread.join()
+    return proc.returncode, "\n".join(stderr_lines)
+
+
 class GitOperations:
     @staticmethod
     def is_shallow_repo(repo_path: Path) -> bool:
@@ -557,7 +597,8 @@ class GitOperations:
             return []
 
     @staticmethod
-    def unshallow_repo(repo_path: Path, remotes: Optional[Sequence[str]] = None) -> bool:
+    def unshallow_repo(repo_path: Path, remotes: Optional[Sequence[str]] = None,
+                       on_progress: Optional[Callable[[str], None]] = None) -> bool:
         """Unshallow a repository from the first of the remotes that completes it.
 
         `remotes` defaults to every remote of the repository, in configuration order.
@@ -570,10 +611,11 @@ class GitOperations:
             return True
         repo = git.Repo(repo_path)
         for remote in remotes if remotes is not None else [r.name for r in repo.remotes]:
-            try:
-                repo.git.fetch("--unshallow", remote)
-            except git.exc.GitCommandError as e:
-                print(f"Unshallowing from {remote} failed: {e}")
+            progress = ["--progress"] if on_progress is not None else []
+            rc, stderr = run_git_with_progress(repo_path, ["fetch", "--unshallow", *progress, remote],
+                                               on_progress)
+            if rc != 0:
+                print(f"Unshallowing from {remote} failed: {stderr}")
                 continue
             if not GitOperations.is_shallow_repo(repo_path):
                 return True

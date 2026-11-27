@@ -38,7 +38,8 @@ from xos_common import (
     run_repo_command,
     temporary_manifest,
     truncate_project_name,
-    forgejo_repo_url
+    forgejo_repo_url,
+    run_git_with_progress
 )
 from git_credential_prompts import switch_off_git_credential_prompts
 
@@ -108,49 +109,6 @@ def parse_upstream_config(upstream_full: str, repo_name: str) -> UpstreamConfig:
 
 
 # LFS cleanup function is now imported from xos_common
-
-
-StatusCallback = Optional[callable]
-
-
-def run_git_with_progress(repo_path: Path, args: list, status_callback: StatusCallback = None) -> Tuple[int, str]:
-    """Run a git command, streaming stderr to status_callback in real-time."""
-    cmd = ['git', '-C', str(repo_path)] + args
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-
-    stderr_lines = []
-
-    def read_stderr():
-        fd = proc.stderr.fileno()
-        buf = ""
-        while True:
-            try:
-                chunk = os.read(fd, 1024)
-                if not chunk:
-                    break
-                text = chunk.decode('utf-8', errors='replace')
-                buf += text
-                # Git uses \r for progress updates and \n for final lines
-                parts = buf.replace('\r', '\n').split('\n')
-                buf = parts[-1]  # Keep incomplete line
-                for part in parts[:-1]:
-                    line = part.strip()
-                    if line:
-                        stderr_lines.append(line)
-                        if status_callback:
-                            status_callback(line)
-            except OSError:
-                break
-        if buf.strip():
-            stderr_lines.append(buf.strip())
-
-    stderr_thread = threading.Thread(target=read_stderr, daemon=True)
-    stderr_thread.start()
-    proc.wait()
-    stderr_thread.join(timeout=5)
-
-    stdout = proc.stdout.read().decode('utf-8', errors='replace') if proc.stdout else ""
-    return proc.returncode, "\n".join(stderr_lines)
 
 
 SLOW_WORKER_THRESHOLD = 10.0  # seconds before a worker gets its own output box
@@ -305,16 +263,13 @@ def perform_single_merge(task: MergeTask, dry_run: bool, display: Optional[Merge
         status("setting up remote")
         upstream_remote = safe_add_or_update_remote(repo, 'upstream', upstream_url)
 
-        # Check if shallow and unshallow if needed
         if GitOperations.is_shallow_repo(project_path):
             status("unshallowing")
-            rc, stderr = run_git_with_progress(
-                project_path, ['fetch', 'XOS', '--unshallow', '--progress'],
-                lambda line: status("unshallowing", line)
-            )
-            if rc != 0:
+            if not GitOperations.unshallow_repo(project_path, [upstream_remote.name, task.repo_remote],
+                                                lambda line: status("unshallowing", line)):
                 clear_status()
-                return MergeResult(project_name, False, f"failed to unshallow repository: {stderr}")
+                return MergeResult(project_name, False,
+                                   f"failed to unshallow repository from {upstream_remote.name} and {task.repo_remote}")
             repo = git.Repo(project_path)
 
         # Ensure we're on the correct branch
