@@ -9,6 +9,7 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
+use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -116,6 +117,8 @@ pub struct ImageReader<P> {
     parts: Rc<RefCell<JoinedParts<P>>>,
     /// The decoders that reads started, the most recently used last.
     decoders: Vec<RunDecoder>,
+    /// How many packed bytes each decoder reads from the parts at a time.
+    packed_piece_len: usize,
     pages: DecodedPages,
 }
 
@@ -169,11 +172,23 @@ impl<P: Read + Seek + 'static> ImageReader<P> {
             coders: image.coders.clone(),
             parts: Rc::new(RefCell::new(parts)),
             decoders: Vec::new(),
+            packed_piece_len: READ_PIECE_LEN,
             pages: DecodedPages {
                 once: VecDeque::new(),
                 again: VecDeque::new(),
                 kept: dictionary_len(image.coders) / READ_PIECE_LEN / 2,
             },
+        }
+    }
+
+    /// The reader with decoders that each read `len` packed bytes from the
+    /// parts at a time, for parts whose reads cost more per read than per
+    /// byte. Without it, a decoder reads [`READ_PIECE_LEN`] bytes at a time.
+    #[must_use]
+    pub fn with_packed_piece_len(self, len: NonZeroUsize) -> Self {
+        Self {
+            packed_piece_len: len.get(),
+            ..self
         }
     }
 
@@ -243,7 +258,7 @@ impl<P: Read + Seek + 'static> ImageReader<P> {
 
     fn start_run(&self, run: StreamPosition) -> Result<RunDecoder, ArchiveError> {
         let packed = BufReader::with_capacity(
-            READ_PIECE_LEN,
+            self.packed_piece_len,
             PartsFrom {
                 parts: Rc::clone(&self.parts),
                 at: run.packed,
