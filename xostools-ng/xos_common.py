@@ -606,14 +606,22 @@ class GitOperations:
         origin, and in a repository with several remotes and neither of those it
         exits successfully without fetching anything. Success is therefore read from
         the repository afterwards, never from the fetch.
+
+        A fetch after the first offers the server only the commits of the remotes
+        tried before it. git offers every local ref by default, the shallow commit
+        among them, and a server that has the shallow commit then sends the whole
+        history behind it, also the part an earlier remote already delivered.
         """
         if not GitOperations.is_shallow_repo(repo_path):
             return True
         repo = git.Repo(repo_path)
+        earlier_remotes: List[str] = []
         for remote in remotes if remotes is not None else [r.name for r in repo.remotes]:
             progress = ["--progress"] if on_progress is not None else []
-            rc, stderr = run_git_with_progress(repo_path, ["fetch", "--unshallow", *progress, remote],
-                                               on_progress)
+            negotiation_tips = [f"--negotiation-tip=refs/remotes/{earlier}/*" for earlier in earlier_remotes]
+            rc, stderr = run_git_with_progress(
+                repo_path, ["fetch", "--unshallow", *progress, *negotiation_tips, remote], on_progress)
+            earlier_remotes.append(remote)
             if rc != 0:
                 print(f"Unshallowing from {remote} failed: {stderr}")
                 continue
