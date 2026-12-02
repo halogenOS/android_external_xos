@@ -15,6 +15,7 @@ use crate::digest::Sha256Digest;
 use crate::error::FetchError;
 use crate::git::GitCommit;
 use crate::image_archive::{ArchiveFile, ImageArchive};
+use crate::ota_package::fetch_from_ota_package;
 use crate::progress::{FileCount, Step};
 
 /// The public copy of each of `files`, read from the cache where it has the copy, and fetched
@@ -49,11 +50,8 @@ pub(crate) fn fetch_public_copies<'a>(
             SourceLocation::ImageArchive { parts } => {
                 fetch_from_images(&mut ImageArchive::fetch(cache, name, parts)?, name, files)?
             }
-            SourceLocation::OtaPackage => {
-                return Err(FetchError::OtaPackage {
-                    file: files[0].tree.clone(),
-                    source: name.to_owned(),
-                });
+            SourceLocation::OtaPackage { package } => {
+                fetch_from_ota_package(cache, name, package, files)?
             }
         };
         for (file, bytes) in &fetched {

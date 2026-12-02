@@ -133,7 +133,7 @@ pub(crate) enum SourceLocation {
     /// The parts, in order, of a 7z archive of partition images, each named `<partition>.img`.
     ImageArchive { parts: Vec<ArchivePart> },
     /// The full OTA package of the phone maker.
-    OtaPackage,
+    OtaPackage { package: ArchivePart },
 }
 
 pub(crate) struct ArchivePart {
@@ -555,7 +555,9 @@ impl<'a> Properties<'a> {
             });
         }
         if self.string("archive")?.is_some() {
-            return Ok(SourceLocation::OtaPackage);
+            return Ok(SourceLocation::OtaPackage {
+                package: self.archive_part("archive")?,
+            });
         }
         let name = "image_archive_parts";
         let Some(Value::Array(parts)) = self.value(name)? else {
@@ -567,16 +569,17 @@ impl<'a> Properties<'a> {
         let parts = parts
             .iter()
             .map(|part| match part {
-                Value::Map(map) => Properties(map).archive_part(),
+                Value::Map(map) => Properties(map).archive_part("url"),
                 _ => Err(property_fault(name, PropertyFault::NotMap)),
             })
             .collect::<Result<_, _>>()?;
         Ok(SourceLocation::ImageArchive { parts })
     }
 
-    fn archive_part(self) -> Result<ArchivePart, DeclarationFault> {
+    /// The download whose URL is the property `url_property`, with its SHA-256 and size.
+    fn archive_part(self, url_property: &str) -> Result<ArchivePart, DeclarationFault> {
         Ok(ArchivePart {
-            url: self.required_string("url")?.to_owned(),
+            url: self.required_string(url_property)?.to_owned(),
             sha256: self
                 .sha256("sha256")?
                 .ok_or_else(|| property_fault("sha256", PropertyFault::Missing))?,

@@ -11,11 +11,14 @@ license = "Apache-2.0"
 [workspace.dependencies]
 android_bp = { git = "https://git.halogenos.org/halogenOS/android_external_android_bp", rev = "376406c32e6a6054ed28fd06a78bba21d16e506f" }
 indicatif = "=0.18.6"
-byte-delta = { git = "https://git.halogenos.org/halogenOS/android_build_dist-package", rev = "72f3061c6569b5eeccd759cd1187c247a62ded64" }
-blob-fixups = { git = "https://git.halogenos.org/halogenOS/android_build_dist-package", rev = "72f3061c6569b5eeccd759cd1187c247a62ded64" }
-image-archive = { path = "../image-archive" }
-serde_json = "=1.0.154"
+byte-delta = { git = "https://git.halogenos.org/halogenOS/android_build_dist-package", rev = "186da55260965def3718f2b442b0a853486b31ae" }
+blob-fixups = { git = "https://git.halogenos.org/halogenOS/android_build_dist-package", rev = "186da55260965def3718f2b442b0a853486b31ae" }
+byte-io = { git = "https://git.halogenos.org/halogenOS/android_build_dist-package", rev = "186da55260965def3718f2b442b0a853486b31ae" }
+image-archive = { git = "https://git.halogenos.org/halogenOS/android_build_dist-package", rev = "186da55260965def3718f2b442b0a853486b31ae" }
+serde_json = "=1.0.146"
 sha2 = "=0.11.1"
+sha256 = { git = "https://git.halogenos.org/halogenOS/android_build_dist-package", rev = "186da55260965def3718f2b442b0a853486b31ae" }
+stock-package = { git = "https://git.halogenos.org/halogenOS/android_build_dist-package", rev = "186da55260965def3718f2b442b0a853486b31ae" }
 ureq = { version = "=3.5.1", default-features = false, features = ["rustls"] }
 
 [workspace.lints.rust]
@@ -41,9 +44,12 @@ android_bp.workspace = true
 indicatif.workspace = true
 byte-delta.workspace = true
 blob-fixups.workspace = true
+byte-io.workspace = true
 image-archive.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+sha256.workspace = true
+stock-package.workspace = true
 ureq.workspace = true
 
 [lints]

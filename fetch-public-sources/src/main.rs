@@ -19,6 +19,7 @@ mod error;
 mod fixups;
 mod git;
 mod image_archive;
+mod ota_package;
 mod placement;
 mod progress;
 mod public_copies;

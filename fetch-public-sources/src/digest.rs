@@ -42,6 +42,12 @@ impl From<sha2::digest::Output<Sha256>> for Sha256Digest {
     }
 }
 
+impl From<Sha256Digest> for sha256::Sha256Digest {
+    fn from(digest: Sha256Digest) -> Self {
+        digest.0.into()
+    }
+}
+
 /// A text that is not 64 lowercase hexadecimal digits.
 #[derive(Debug)]
 pub(crate) struct NotSha256;

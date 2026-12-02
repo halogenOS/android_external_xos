@@ -14,6 +14,7 @@ use std::process::ExitStatus;
 use blob_fixups::FixupError;
 use byte_delta::DeltaFault;
 use image_archive::ArchiveError;
+use stock_package::{CopyFileError, PackageError};
 
 use crate::declarations::ModuleReference;
 use crate::digest::Sha256Digest;
@@ -38,8 +39,9 @@ pub(crate) enum FetchError {
         file: PathBuf,
         source: String,
     },
-    /// The tool reads no file from the OTA package of a phone maker.
-    OtaPackage {
+    /// A declaration names a whole partition image of an OTA package, of which the tool reads only
+    /// the files in the images.
+    WholeImageOfOtaPackage {
         file: PathBuf,
         source: String,
     },
@@ -82,6 +84,15 @@ pub(crate) enum FetchError {
     ImageArchive {
         source: String,
         error: ArchiveError,
+    },
+    /// The OTA package of the source `source` could not be opened, or a file not found in it.
+    OtaPackage {
+        source: String,
+        error: Box<PackageError>,
+    },
+    OtaPackageCopy {
+        source: String,
+        error: CopyFileError,
     },
     /// The image of a partition in an image archive has neither erofs nor ext4.
     UnknownFilesystem {
@@ -137,10 +148,10 @@ impl fmt::Display for FetchError {
                 "{} comes from the public source {source}, which no Android.bp file read declares",
                 file.display()
             ),
-            Self::OtaPackage { file, source } => write!(
+            Self::WholeImageOfOtaPackage { file, source } => write!(
                 f,
-                "{} comes from the OTA package {source}, and only git repositories and image \
-                 archives can be read",
+                "{} is a whole partition image of the OTA package {source}, and only the files \
+                 in its images can be read",
                 file.display()
             ),
             Self::DefaultSourceNotGit { dir, source } => write!(
@@ -174,6 +185,10 @@ impl fmt::Display for FetchError {
             }
             Self::ImageArchive { source, error } => {
                 write!(f, "the image archive of {source}: {error}")
+            }
+            Self::OtaPackage { source, error } => write!(f, "the OTA package of {source}: {error}"),
+            Self::OtaPackageCopy { source, error } => {
+                write!(f, "the OTA package of {source}: {error}")
             }
             Self::UnknownFilesystem { partition } => write!(
                 f,
@@ -225,9 +240,11 @@ impl Error for FetchError {
             Self::Delta { fault, .. } => Some(fault),
             Self::Fixup { source, .. } => Some(source),
             Self::ImageArchive { error, .. } => Some(error),
+            Self::OtaPackage { error, .. } => Some(error),
+            Self::OtaPackageCopy { error, .. } => Some(error),
             Self::NotInTree { .. }
             | Self::UnknownSource { .. }
-            | Self::OtaPackage { .. }
+            | Self::WholeImageOfOtaPackage { .. }
             | Self::DefaultSourceNotGit { .. }
             | Self::NoDeclaredSha256 { .. }
             | Self::RangeRefused { .. }

@@ -87,7 +87,6 @@
         };
         fetch-public-sources = final.callPackage ./rust-tool.nix {
           name = "fetch-public-sources";
-          pathDependencies = [ "image-archive" ];
           runtimePrograms = with final; [
             git
             git-lfs
